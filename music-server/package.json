@@ -1,0 +1,9 @@
+{
+  "name": "roomdeck-music-server",
+  "version": "0.9.0",
+  "description": "Streams the music on an old NAS to Sonos, for the RoomDeck touchscreen",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=16" },
+  "license": "MIT"
+}
