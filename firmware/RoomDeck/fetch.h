@@ -55,8 +55,9 @@ class MemorySink : public Stream {
 };
 
 /// Returns the HTTP status, or a negative number without an answer. With json it
-/// becomes a POST.
-inline int fetchUrl(const String& url, MemorySink& sink, int timeoutMs, const String& json = String()) {
+/// becomes a POST, or the method you give. A token goes along as Bearer.
+inline int fetchUrl(const String& url, MemorySink& sink, int timeoutMs, const String& json = String(),
+                    const char* method = "POST", const String& token = String()) {
   HTTPClient http;
   WiFiClient plain;
   WiFiClientSecure secure;
@@ -67,10 +68,11 @@ inline int fetchUrl(const String& url, MemorySink& sink, int timeoutMs, const St
   http.setReuse(false);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   if (!(https ? http.begin(secure, url) : http.begin(plain, url))) return -1;
+  if (token.length() > 0) http.addHeader("Authorization", "Bearer " + token);
   int code;
   if (json.length() > 0) {
     http.addHeader("Content-Type", "application/json");
-    code = http.POST(json);
+    code = http.sendRequest(method, json);
   } else {
     code = http.GET();
   }

@@ -1,4 +1,5 @@
 #include "sonos_app.h"
+#include "lights.h"
 
 #include <Preferences.h>
 #include <WiFi.h>
@@ -1659,6 +1660,7 @@ static void sonosTask(void*) {
 }
 
 void setPage(Page page) {
+  lights::setOpen(page == Page::Lights);
   if (g_page.exchange(page) == page) return;
   g_pageChanged = true;
   if (g_task != nullptr) xTaskNotifyGive(g_task);
@@ -1672,6 +1674,7 @@ void begin() {
   beginWifi();
   artBegin();
   nas::begin();
+  lights::begin();
   // Core 0; the screen runs on core 1.
   xTaskCreatePinnedToCore(sonosTask, "sonos", 12288, nullptr, 2, &g_task, 0);
 }

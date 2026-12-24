@@ -13,4 +13,5 @@ constexpr int kTouchRst = 38;
 bool initTouch();
 
 /// Reads the first touch point. Returns true when the screen is touched.
-bool touchRead(uint16_t& x, uint16_t& y);
+/// scrolling: the finger moves a list; then releasing counts sooner.
+bool touchRead(uint16_t& x, uint16_t& y, bool scrolling);

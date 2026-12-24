@@ -13,7 +13,7 @@
 
 namespace app {
 
-enum class Page : uint8_t { Now, Rooms, Music, Queue, Volume, Groups, Settings, Sleep, Alarms, Wifi };
+enum class Page : uint8_t { Now, Rooms, Music, Queue, Volume, Groups, Lights, Settings, Sleep, Alarms, Wifi };
 
 struct Room {
   String uuid;

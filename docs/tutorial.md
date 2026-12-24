@@ -1,6 +1,6 @@
 # Build your own RoomDeck
 
-From an empty board to music. Set aside about an hour; most of it is waiting for the first compile.
+From an empty board to music and lights. Set aside about an hour; most of it is waiting for the first compile.
 
 1. [Get the right screen](#1-get-the-right-screen)
 2. [Install the Arduino software](#2-install-the-arduino-software)
@@ -10,7 +10,8 @@ From an empty board to music. Set aside about an hour; most of it is waiting for
 6. [Upload](#6-upload)
 7. [First start: wifi](#7-first-start-wifi)
 8. [Learn your way around](#8-learn-your-way-around)
-9. [When something goes wrong](#when-something-goes-wrong)
+9. [Link your lights](#9-link-your-lights): Shelly, Smart Life and Sonoff iHost
+10. [When something goes wrong](#when-something-goes-wrong)
 
 ---
 
@@ -75,6 +76,8 @@ If the Arduino IDE asks to install other libraries as well, that is fine. Afterw
 4. Double-click `firmware/RoomDeck/RoomDeck.ino`. It opens in the Arduino IDE.
 
 Do not skip the `lv_conf.h` step. Without it the screen software cannot be compiled.
+
+**Updating from version 0.9?** Copy `lv_conf.h` again and replace the old one, because it has changed. Your wifi and settings stay on the board.
 
 ## 5. Choose the board settings
 
@@ -153,7 +156,9 @@ If you choose another board later, the Arduino IDE can put these back to their d
 2. Wait. The first time takes several minutes, because everything has to be compiled. After that it goes faster.
 3. In the black area at the bottom you first see how much memory RoomDeck uses, and then the upload with percentages.
 
-   ![Sketch uses 58% of program storage space](images/ide-8-compiled.png)
+   ![Memory use after compiling](images/ide-8-compiled.png)
+
+   The picture is from version 0.9. Version 0.10 is larger and uses about 69%.
 
 4. When you see `Hard resetting`, it is done. The board restarts and the screen lights up.
 
@@ -245,7 +250,66 @@ Tap **+** for a new one. Choose no day at all, and it rings once.
 
 After 30 seconds without touch the screen dims and shows a clock. The first tap only wakes the screen. You can turn both off in **Settings**.
 
+When the room you control plays no music, the screen switches off completely after 2 minutes. Tap it to wake it up. It also comes back, dimmed, when music starts. To choose another time, or never, tap **Screen off without music** in **Settings**.
+
 ![Screensaver](images/16-screensaver.png)
+
+## 9. Link your lights
+
+You can skip this if you only want music. Everything happens on the screen, and your devices have to be on the same network as RoomDeck.
+
+Tap **Lights** in the menu and then **Choose lights**. RoomDeck starts looking right away.
+
+![Choose lights](images/21-choose-lights.png)
+
+The switch on the right decides whether a device appears on the Lights screen.
+
+### Shelly
+
+There is nothing to link: your Shellys appear in the list by themselves. A Shelly with several outputs gets one line per output.
+
+This works with Plus, Pro, Gen3 and Gen4. It does not work with the first generation, or with a Shelly that has its own password. RoomDeck says so in the list.
+
+### Smart Life
+
+RoomDeck needs the list of your devices and their keys once. You get them with the Smart Life app:
+
+1. In the app, go to **Me**, tap the **gear** and open **Account and Security**. Your **User Code** is there.
+2. On RoomDeck, tap **Smart Life** and then **Enter code**. Type the code exactly as shown, with the same capitals.
+3. A QR code appears. In the app, go back to the home screen, tap **+**, choose **Scan** and scan it.
+4. Confirm in the app. RoomDeck now fetches your devices.
+
+![Smart Life steps](images/24-smart-life.png)
+
+![QR code for Smart Life](images/25-smart-life-qr.png)
+
+You need the internet only for these steps. After that RoomDeck controls the devices over your own wifi. It does not keep your sign-in, only the devices and their keys.
+
+- Devices behind a Smart Life hub (Zigbee or Bluetooth) do not work.
+- Did you add a new device, or remove one and add it again? Then repeat these steps, because it has a new key.
+
+### Sonoff iHost
+
+1. In **Choose lights**, find the line **Link iHost** and tap it.
+2. Open `http://ihost.local` in the browser of your computer and tap **Allow** within 5 minutes.
+
+Your Sonoff switches now appear in the list. Door sensors do too, but they only show open or closed. Sonoffs that are not connected to an iHost do not work, and neither do devices with several channels.
+
+### Names and rooms
+
+Tap a device in **Choose lights** to give it a name and a category. **+ New** makes a category of your own.
+
+![Name and category](images/22-device.png)
+
+On the Lights screen the categories are on the left. Only categories with a device in them are shown. **Back** brings you back to the music.
+
+![Lights in one room](images/20-lights-room.png)
+
+- An orange icon means *on*.
+- Dimmers have a slider, shutters have up, stop and down.
+- With a color light, tap the colored circle to choose a color.
+
+![Choosing a color](images/23-light-color.png)
 
 ---
 
@@ -261,6 +325,12 @@ After 30 seconds without touch the screen dims and shows a clock. The first tap 
 | **"No GT911 touch controller found"** | You probably have the R or N version of the board |
 | My network is not in the list | RoomDeck only sees 2.4 GHz networks. Tap the round arrows to search again |
 | It stays on "Looking for speakers" | Board and speakers must be on the same network, so not on a guest network |
+| A light says **No answer** | Check that it has power and is on the same network. RoomDeck keeps trying by itself |
+| My Shelly is not in the list | Tap the round arrows in **Choose lights**. Some routers block devices from finding each other; look for *AP isolation* or *client isolation* and turn it off |
+| **"Smart Life does not accept this user code"** | Check capitals and digits. The code is in the app under **Me**, gear, **Account and Security** |
+| **"The QR code has expired"** | Enter the code again and scan the new QR code |
+| A Smart Life device does not respond | Open **Choose lights**, **Smart Life**. At the bottom you see how many devices were found and the reason. With *wrong key*, link Smart Life again |
+| The iHost does not link | Open `http://ihost.local` and tap **Allow** within 5 minutes. The iHost needs a recent version of its software |
 | A button does not react where I press | Turn on **Show touch point** at the bottom of Settings to see what the board feels |
 
 Still stuck? Open an issue and mention the version number (top right in **Settings**) and what you see on the screen.

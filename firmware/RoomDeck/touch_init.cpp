@@ -15,6 +15,8 @@ static const uint32_t kTouchTimeoutMs = 200;
 // With a light tap the contact sometimes drops for a moment. Only after this
 // time without contact is the finger really gone; otherwise one tap counts as two.
 static const uint32_t kReleaseMs = 60;
+// While scrolling the list would stand still this long before it glides on.
+static const uint32_t kScrollReleaseMs = 20;
 static bool g_contact = false;
 static uint32_t g_lastTouchMs = 0;
 static bool g_down = false;
@@ -74,14 +76,14 @@ bool initTouch() {
   return g_touchReady;
 }
 
-bool touchRead(uint16_t& x, uint16_t& y) {
+bool touchRead(uint16_t& x, uint16_t& y, bool scrolling) {
   if (!g_touchReady) return false;
   readSample();
   uint32_t since = millis() - g_lastTouchMs;
   if (g_contact) {
     if (since > kTouchTimeoutMs) g_contact = false;
     g_down = g_contact;
-  } else if (since > kReleaseMs) {
+  } else if (since > (scrolling ? kScrollReleaseMs : kReleaseMs)) {
     g_down = false;
   }
   x = g_lastX;

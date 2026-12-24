@@ -18,4 +18,12 @@
 
 #define LV_USE_LOG 0
 
+/* Arduino compiles everything for size; for drawing, speed matters. */
+#if defined(ESP_PLATFORM) && !defined(__ASSEMBLER__)
+#pragma GCC optimize("O2")
+#endif
+
+/* For signing in to Smart Life. */
+#define LV_USE_QRCODE 1
+
 #endif /* LV_CONF_H */

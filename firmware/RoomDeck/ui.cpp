@@ -12,6 +12,8 @@
 #include "config.h"
 #include "display_init.h"
 #include "lang.h"
+#include "lights.h"
+#include "smartlife.h"
 #include "sonos_app.h"
 #include "nas.h"
 #include "sonos_icons.h"
@@ -26,7 +28,7 @@ LV_FONT_DECLARE(font_mono_12)
 
 using app::Page;
 
-#define VERSION "0.9"
+#define VERSION "0.10"
 
 // Colors of the design.
 static constexpr uint32_t C_PRIMARY = 0xF97316;
@@ -51,7 +53,7 @@ static constexpr uint32_t C_OK = 0x4ADE80;
 static constexpr uint32_t C_SLEEP = 0x0B0C0E;
 
 static constexpr int kNavW = 116;
-static constexpr int kPages = 7;
+static constexpr int kPages = 8;
 
 static lv_obj_t* g_pages[kPages];
 static lv_obj_t* g_navButtons[kPages];
@@ -116,6 +118,35 @@ static String* g_piTarget = nullptr;
 // Sleep timer (panel on top of Now Playing)
 static const int kTimerChoices[] = {15, 30, 45, 60, 90, 120};
 static lv_obj_t *g_tiPanel, *g_tiHint, *g_tiOff, *g_tiOffText;
+// Lights (the panels lie on top of the page)
+struct LampCard {
+  String id;
+  lv_obj_t *card, *icon, *name, *status, *slider;
+  lv_obj_t* swatch;    // button with the current color
+  lv_obj_t* moves[3];  // signs on the buttons up, stop and down
+};
+static std::vector<LampCard> g_lampCards;
+struct LampRow {
+  String id;
+  lv_obj_t *name, *status, *shown;
+};
+static std::vector<LampRow> g_lampRows;
+static lv_obj_t *g_laList, *g_lsPanel, *g_lsStatus, *g_lsList, *g_lsHub, *g_lsHubName, *g_lsHubStatus;
+static String g_lsChosen;  // light whose name or category is being chosen
+static lv_obj_t *g_laNav, *g_laRooms, *g_laTitle, *g_ldPanel, *g_ldTitle, *g_ldName, *g_ldChips;
+static String g_laGroup;       // category shown, empty = everything
+static String g_laRoomsFor = "?", g_ldChipsFor = "?";  // what the buttons were built for
+static std::vector<String> g_laGroups, g_ldGroups;
+// These are always there to choose; your own categories come in addition.
+static const char* const kGroups[] = {"Living room", "Kitchen", "TV room", "Bedroom", "Bathroom", "Garden"};
+static lv_obj_t *g_slPanel, *g_slText, *g_slStart, *g_slPaper, *g_slCode;
+static smartlife::Stage g_slStage = smartlife::Stage::Idle;
+static lv_obj_t *g_lcPanel, *g_lcTitle, *g_lcValue, *g_lcSlider;
+static String g_lcLamp;  // light whose color is being chosen
+static const int kHues[] = {lights::kNoHue, 0, 20, 45, 80, 120, 160, 185, 210, 240, 275, 320};
+static const int kHueCount = sizeof(kHues) / sizeof(kHues[0]);
+static lv_obj_t* g_lcSwatches[kHueCount];
+
 // Rooms: one card per group
 struct GroupCard {
   String uuid;
@@ -156,7 +187,7 @@ static bool g_grEdited = false;                       // ticked but not applied 
 static lv_obj_t *g_grHint, *g_grSplit, *g_grSplitText, *g_grApply, *g_grApplyText, *g_grChips, *g_grList;
 static lv_obj_t *g_grSave, *g_grSaveText;
 // Settings
-static lv_obj_t *g_seBrightText, *g_seWifi, *g_seIp, *g_seServer, *g_seVersion, *g_seLanguage, *g_seKeyboard, *g_seSpeakers, *g_seBass, *g_seBassText, *g_seTreble,
+static lv_obj_t *g_seBrightText, *g_seWifi, *g_seIp, *g_seServer, *g_seVersion, *g_seLanguage, *g_seKeyboard, *g_seOff, *g_seSpeakers, *g_seBass, *g_seBassText, *g_seTreble,
     *g_seTrebleText, *g_seLoud;
 static int g_brightness = 75;
 static bool g_autoDim = true;
@@ -166,10 +197,14 @@ static lv_obj_t *g_slClock, *g_slDate, *g_slGroup, *g_slArt, *g_slTitle, *g_slAr
 static lv_obj_t* g_dot = nullptr;  // shows where the board feels your finger
 static bool g_showDot = false;
 static bool g_asleep = false;
+static const int kOffMinutes[] = {1, 2, 5, 10, 30, 0};  // choices for screen off without music, 0 = never
+static int g_offMinutes = 2;
+static bool g_dark = false;       // backlight off because nothing plays
+static uint32_t g_musicAt = 0;    // last moment we saw music playing
 static bool g_swallow = false;
 static int g_light = -1;
 
-static uint32_t g_seenNow = 0, g_seenRooms = 0, g_seenVolume = 0, g_seenQueue = 0, g_seenMusic = 0, g_seenSound = 0,
+static uint32_t g_seenNow = 0, g_seenLamps = 0, g_seenRooms = 0, g_seenVolume = 0, g_seenQueue = 0, g_seenMusic = 0, g_seenSound = 0,
                 g_seenMsg = 0, g_seenLink = 0, g_seenArt = 0, g_seenAlarms = 0,
                 g_seenWifi = 0, g_seenNas = 0;
 
@@ -334,11 +369,139 @@ static bool isRelease(lv_event_t* e) {
   return code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST;
 }
 
+// ---- Gliding on after a swipe ----
+// The momentum of LVGL counts in whole pixels per picture and therefore stops
+// fast and jerky. Here a list goes on at the speed of the finger and slows down
+// smoothly, by the clock, so also evenly when a picture takes longer.
+
+struct ScrollPoint {
+  uint32_t at;
+  int y;
+};
+static const int kTrack = 8;
+static ScrollPoint g_track[kTrack];  // last positions under the finger, newest first
+static int g_trackCount = 0;
+static lv_obj_t* g_glideList = nullptr;   // list that is gliding
+static lv_obj_t* g_caughtList = nullptr;  // list that was just stopped with a finger
+static int g_glideFrom = 0, g_glideAt = 0;
+static float g_glideBy = 0;
+
+static void glideStep(void* var, int32_t p) {
+  lv_obj_t* list = (lv_obj_t*)var;
+  // Something else moved the list: do not work against it.
+  if (lv_obj_get_scroll_y(list) != g_glideAt) {
+    lv_anim_delete(list, glideStep);
+    return;
+  }
+  float left = 1.0f - p / 1024.0f;
+  int target = g_glideFrom + (int)lroundf(g_glideBy * (1.0f - left * left * left));
+  int last = g_glideAt + std::max(0, (int)lv_obj_get_scroll_bottom(list));
+  g_glideAt = constrain(target, 0, last);
+  lv_obj_scroll_to_y(list, g_glideAt, LV_ANIM_OFF);
+  if (g_glideAt != target) lv_anim_delete(list, glideStep);  // at the edge
+}
+
+/// True when something covers the list, such as a message.
+static bool isCovered(lv_obj_t* list, const lv_area_t& area) {
+  auto overlaps = [&](lv_obj_t* parent, int from) {
+    for (int i = from; i < (int)lv_obj_get_child_count(parent); i++) {
+      lv_obj_t* o = lv_obj_get_child(parent, i);
+      lv_area_t a;
+      lv_obj_get_coords(o, &a);
+      bool apart = a.x1 > area.x2 || a.x2 < area.x1 || a.y1 > area.y2 || a.y2 < area.y1;
+      if (!lv_obj_is_hidden(o) && !apart) return true;
+    }
+    return false;
+  };
+  for (lv_obj_t* o = list; lv_obj_get_parent(o) != nullptr; o = lv_obj_get_parent(o)) {
+    if (overlaps(lv_obj_get_parent(o), lv_obj_get_index(o) + 1)) return true;
+  }
+  return overlaps(lv_layer_top(), 0);
+}
+
+/// Lets the display shift the picture instead of redrawing the whole list.
+static void onListMoved(lv_event_t* e) {
+  static lv_obj_t* last = nullptr;
+  static int lastY = 0;
+  lv_obj_t* list = lv_event_get_current_target_obj(e);
+  if (lv_event_get_target_obj(e) != list) return;
+  int y = lv_obj_get_scroll_y(list);
+  lv_area_t area;
+  lv_obj_get_coords(list, &area);
+  if (list == last && !isCovered(list, area)) displayShift(area, y - lastY);
+  last = list;
+  lastY = y;
+}
+
+static void onListScroll(lv_event_t* e) {
+  lv_obj_t* list = lv_event_get_current_target_obj(e);
+  if (lv_event_get_target_obj(e) != list || list == g_glideList) return;
+  if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) g_trackCount = 0;
+  memmove(g_track + 1, g_track, sizeof(g_track) - sizeof(g_track[0]));
+  g_track[0] = {millis(), (int)lv_obj_get_scroll_y(list)};
+  g_trackCount = std::min(g_trackCount + 1, kTrack);
+}
+
+/// The finger lets go of a scrolling list.
+static void onListThrow(lv_event_t* e) {
+  lv_obj_t* list = lv_event_get_current_target_obj(e);
+  // When the finger stood still first, the list stays where it is.
+  if (lv_event_get_target_obj(e) != list || g_trackCount < 2 || millis() - g_track[0].at > 60) return;
+  int first = 1;
+  while (first + 1 < g_trackCount && g_track[0].at - g_track[first + 1].at <= 80) first++;
+  uint32_t time = g_track[0].at - g_track[first].at;
+  if (time < 8) return;
+  float speed = constrain((float)(g_track[0].y - g_track[first].y) / time, -4.0f, 4.0f);  // pixels per ms
+  if (fabsf(speed) < 0.1f) return;
+  int duration = 450 + (int)(fabsf(speed) * 150);
+  lv_anim_delete(list, glideStep);
+  g_glideList = list;
+  g_glideFrom = g_glideAt = lv_obj_get_scroll_y(list);
+  g_glideBy = speed * duration / 3;  // this way the glide starts exactly as fast as the finger
+  lv_anim_t a;
+  lv_anim_init(&a);
+  lv_anim_set_var(&a, list);
+  lv_anim_set_duration(&a, duration);
+  lv_anim_set_values(&a, 0, 1024);
+  lv_anim_set_exec_cb(&a, glideStep);
+  lv_anim_set_completed_cb(&a, [](lv_anim_t*) { g_glideList = nullptr; });
+  lv_anim_set_deleted_cb(&a, [](lv_anim_t*) { g_glideList = nullptr; });
+  lv_anim_start(&a);
+}
+
+static bool isInside(lv_obj_t* o, const lv_obj_t* list) {
+  while (o != nullptr && o != list) o = lv_obj_get_parent(o);
+  return o != nullptr;
+}
+
+/// A touch stops a gliding list and then operates nothing in that list.
+static void onTouch(lv_event_t* e) {
+  lv_indev_t* indev = (lv_indev_t*)lv_event_get_current_target(e);
+  lv_obj_t* touched = (lv_obj_t*)lv_event_get_param(e);
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
+    if (g_caughtList != nullptr && isInside(touched, g_caughtList)) lv_indev_stop_processing(indev);
+    return;
+  }
+  g_caughtList = g_glideList;
+  if (g_glideList == nullptr) return;
+  lv_anim_delete(g_glideList, glideStep);
+  bool direct = lv_obj_check_type(touched, &lv_slider_class) || lv_obj_check_type(touched, &lv_switch_class);
+  if (direct && isInside(touched, g_caughtList)) lv_indev_wait_release(indev);
+}
+
+/// True while a finger scrolls the list or it is still gliding.
+static bool isMoving(lv_obj_t* list) { return list == g_glideList || lv_obj_is_scrolling(list); }
+
 /// List that scrolls vertically, without bouncing at the edges.
 static lv_obj_t* scrollList(lv_obj_t* parent, int x, int y, int w, int h) {
   lv_obj_t* o = box(parent, x, y, w, h);
   lv_obj_set_scrollable(o, true);
   lv_obj_set_scroll_elastic(o, false);
+  lv_obj_set_scroll_momentum(o, false);  // we do the gliding ourselves
+  lv_obj_add_event_cb(o, onListMoved, LV_EVENT_SCROLL, nullptr);  // before all others
+  lv_obj_add_event_cb(o, onListScroll, LV_EVENT_SCROLL_BEGIN, nullptr);
+  lv_obj_add_event_cb(o, onListScroll, LV_EVENT_SCROLL, nullptr);
+  lv_obj_add_event_cb(o, onListThrow, LV_EVENT_SCROLL_THROW_BEGIN, nullptr);
   lv_obj_set_scroll_dir(o, LV_DIR_VER);
   lv_obj_set_scrollbar_mode(o, LV_SCROLLBAR_MODE_ACTIVE);
   lv_obj_set_style_width(o, 3, LV_PART_SCROLLBAR);
@@ -393,6 +556,13 @@ static void showPage(Page page) {
   setHidden(g_piPanel, true);
   setHidden(g_naPanel, true);
   setHidden(g_azPanel, true);
+  setHidden(g_lsPanel, true);
+  setHidden(g_lcPanel, true);
+  setHidden(g_ldPanel, true);
+  if (!lv_obj_is_hidden(g_slPanel)) {
+    smartlife::cancel();
+    setHidden(g_slPanel, true);
+  }
   setHidden(g_wiPanel, true);
   setHidden(g_kbPanel, true);
   if (page != Page::Groups && g_grEdited) {
@@ -407,6 +577,7 @@ static void showPage(Page page) {
     setIconColor(g_navIcons[i], on ? C_PRIMARY : C_MUTED);
     lv_obj_set_style_text_color(g_navLabels[i], lv_color_hex(on ? C_PRIMARY : C_MUTED), 0);
   }
+  setHidden(g_laNav, page != Page::Lights);  // there the categories are on the left instead of the menu
   app::setPage(page);
   applyThumbWishes();
 }
@@ -416,18 +587,20 @@ static void onNav(lv_event_t* e) { showPage((Page)(intptr_t)lv_event_get_user_da
 static void buildNav(lv_obj_t* screen) {
   static const lv_image_dsc_t* icons[kPages] = {
       &sonos_icon_now_playing_22, &sonos_icon_rooms_22,  &sonos_icon_library_22,  &sonos_icon_queue_22,
-      &sonos_icon_volume_22,      &sonos_icon_groups_22, &sonos_icon_settings_22};
-  static const char* names[kPages] = {"Now Playing", "Rooms", "Music", "Queue", "Volume", "Groups", "Settings"};
+      &sonos_icon_volume_22,      &sonos_icon_groups_22, &sonos_icon_lamp_22,
+      &sonos_icon_settings_22};
+  static const char* names[kPages] = {"Now Playing", "Rooms", "Music", "Queue", "Volume", "Groups", "Lights",
+                                       "Settings"};
   lv_obj_t* nav = fill(box(screen, 0, 0, kNavW, kDisplayHeight), C_LOW, 0);
   lv_obj_set_style_border_width(nav, 1, 0);
   lv_obj_set_style_border_side(nav, LV_BORDER_SIDE_RIGHT, 0);
   lv_obj_set_style_border_color(nav, lv_color_hex(C_BORDER), 0);
   for (int i = 0; i < kPages; i++) {
-    lv_obj_t* b = box(nav, 4, 3 + i * 38, kNavW - 9, 36);
+    lv_obj_t* b = box(nav, 4, 5 + i * 33, kNavW - 9, 31);
     lv_obj_set_style_radius(b, 12, 0);
     lv_obj_set_style_bg_color(b, lv_color_hex(C_NAV_ACTIVE), 0);
     lv_obj_set_clickable(b, true);
-    lv_obj_set_ext_click_area(b, 5);
+    lv_obj_set_ext_click_area(b, 2);
     // Respond at first touch, not on release.
     lv_obj_add_event_cb(b, onNav, LV_EVENT_PRESSED, (void*)(intptr_t)i);
     g_navButtons[i] = b;
@@ -2153,6 +2326,7 @@ static void saveSettings() {
   prefs.putBool("klok", g_saver);
   prefs.putInt("taal", (int)language());
   prefs.putInt("toetsen", g_layout);
+  prefs.putInt("uit", g_offMinutes);
   prefs.end();
 }
 
@@ -2244,6 +2418,20 @@ static void buildWifi(lv_obj_t* screen) {
   g_wiList = scrollList(g_wiPanel, 12, 64, 348, 208);
 }
 
+static void showOffMinutes() {
+  setText(g_seOff, g_offMinutes > 0 ? trf("After %s min", String(g_offMinutes)) : String(tr("Never")));
+}
+
+/// Every tap gives the next time.
+static void onOffMinutes(lv_event_t*) {
+  const int n = sizeof(kOffMinutes) / sizeof(kOffMinutes[0]);
+  int i = 0;
+  while (i < n && kOffMinutes[i] != g_offMinutes) i++;
+  g_offMinutes = kOffMinutes[(i + 1) % n];
+  showOffMinutes();
+  saveSettings();
+}
+
 static void onKeyboard(lv_event_t*) {
   g_layout = (g_layout + 1) % 3;
   setText(g_seKeyboard, kLayoutNames[g_layout]);
@@ -2286,7 +2474,15 @@ static void buildSettings(lv_obj_t* screen) {
     saveSettings();
   }), g_saver);
 
-  c = card(list, 0, 136, 166, 54, C_LOW);
+  c = card(list, 0, 136, 340, 44);
+  tappable(c, C_HIGH, onOffMinutes);
+  text(c, 10, 14, 190, &font_sans_12, C_TEXT, tr("Screen off without music"));
+  g_seOff = text(c, 206, 14, 100, &font_sans_12, C_PRIMARY);
+  lv_obj_set_style_text_align(g_seOff, LV_TEXT_ALIGN_RIGHT, 0);
+  lv_obj_align(icon(c, &sonos_icon_sync_18, C_MUTED), LV_ALIGN_RIGHT_MID, -10, 0);
+  showOffMinutes();
+
+  c = card(list, 0, 190, 166, 54, C_LOW);
   tappable(c, C_HIGH, [](lv_event_t*) { showWifi(true); });
   lv_obj_set_style_border_color(c, lv_color_hex(C_PRIMARY_DIM), 0);
   lv_obj_align(icon(c, &sonos_icon_arrow_down_18, C_MUTED), LV_ALIGN_RIGHT_MID, -6, 0);
@@ -2295,7 +2491,7 @@ static void buildSettings(lv_obj_t* screen) {
   lv_obj_t* wifiText = text(c, 40, 11, 98, &font_sans_12, C_TEXT, "Wifi");
   lv_obj_set_user_data(g_seWifi, wifiText);
   g_seIp = text(c, 40, 29, 100, &font_mono_12, C_MUTED);
-  c = card(list, 174, 136, 166, 54, C_LOW);
+  c = card(list, 174, 190, 166, 54, C_LOW);
   lv_obj_align(icon(c, &sonos_icon_groups_18, C_PRIMARY), LV_ALIGN_LEFT_MID, 12, 0);
   text(c, 40, 11, 115, &font_sans_12, C_TEXT, "Sonos");
   g_seSpeakers = text(c, 40, 28, 115, &font_sans_12, C_OK);
@@ -2305,19 +2501,19 @@ static void buildSettings(lv_obj_t* screen) {
   lv_obj_t** sliders[2] = {&g_seBass, &g_seTreble};
   lv_obj_t** values[2] = {&g_seBassText, &g_seTrebleText};
   for (int i = 0; i < 2; i++) {
-    c = card(list, i * 174, 200, 166, 62);
+    c = card(list, i * 174, 254, 166, 62);
     text(c, 11, 11, 105, &font_sans_12, C_TEXT, names[i]);
     *values[i] = text(c, 114, 11, 40, &font_mono_12, C_PRIMARY, "0");
     lv_obj_set_style_text_align(*values[i], LV_TEXT_ALIGN_RIGHT, 0);
     *sliders[i] = slider(c, 17, 41, 130, -10, 10, onTone);
     lv_slider_set_mode(*sliders[i], LV_SLIDER_MODE_SYMMETRICAL);
   }
-  c = card(list, 0, 272, 340, 44);
+  c = card(list, 0, 326, 340, 44);
   text(c, 11, 14, 0, &font_sans_12, C_TEXT, "Loudness");
   g_seLoud = toggle(c, 292, 11, 36, 20, [](lv_event_t* e) {
     app::setLoudness(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED));
   });
-  c = card(list, 0, 326, 340, 44);
+  c = card(list, 0, 380, 340, 44);
   tappable(c, C_HIGH, askServer);
   text(c, 11, 14, 0, &font_sans_12, C_TEXT, tr("Music server (NAS)"));
   g_seServer = text(c, 140, 15, 166, &font_mono_12, C_MUTED);
@@ -2329,7 +2525,7 @@ static void buildSettings(lv_obj_t* screen) {
   lv_obj_t** shown[2] = {&g_seLanguage, &g_seKeyboard};
   lv_event_cb_t next[2] = {onLanguage, onKeyboard};
   for (int i = 0; i < 2; i++) {
-    c = card(list, i * 174, 380, 166, 54);
+    c = card(list, i * 174, 434, 166, 54);
     tappable(c, C_HIGH, next[i]);
     text(c, 11, 10, 130, &font_sans_12, C_MUTED, choices[i]);
     *shown[i] = text(c, 11, 28, 130, &font_sans_14b, C_TEXT);
@@ -2337,16 +2533,16 @@ static void buildSettings(lv_obj_t* screen) {
   }
   setText(g_seLanguage, languageName(language()));
   setText(g_seKeyboard, kLayoutNames[g_layout]);
-  c = card(list, 0, 444, 340, 44);
+  c = card(list, 0, 498, 340, 44);
   text(c, 11, 14, 0, &font_sans_12, C_TEXT, tr("Show touch point (test)"));
   toggle(c, 292, 11, 36, 20, [](lv_event_t* e) {
     g_showDot = lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED);
   });
-  g_seVersion = text(list, 0, 498, 340, &font_sans_12, C_MUTED);
+  g_seVersion = text(list, 0, 552, 340, &font_sans_12, C_MUTED);
   lv_obj_set_style_text_align(g_seVersion, LV_TEXT_ALIGN_CENTER, 0);
   text(p, 270, 19, 82, &font_sans_12, C_MUTED, trf("Version %s", VERSION).c_str());
   lv_obj_set_style_text_align(lv_obj_get_child(p, -1), LV_TEXT_ALIGN_RIGHT, 0);
-  box(list, 0, 514, 1, 8);
+  box(list, 0, 568, 1, 8);
 }
 
 static void updateLink() {
@@ -2380,6 +2576,509 @@ static void updateSound() {
   setText(g_seBassText, signedText(s.bass));
   setText(g_seTrebleText, signedText(s.treble));
   setToggle(g_seLoud, s.loudness);
+}
+
+// ---------------------------------------------------------------------------
+// Lights
+// ---------------------------------------------------------------------------
+
+static void onLamp(lv_event_t* e) {
+  const LampCard& c = g_lampCards[(size_t)(intptr_t)lv_event_get_user_data(e)];
+  for (const lights::Lamp& l : lights::state().lamps) {
+    if (l.id() == c.id) lights::setOn(c.id, !l.on);
+  }
+}
+
+static void onLampDim(lv_event_t* e) {
+  lv_obj_t* s = lv_event_get_target_obj(e);
+  if (s == g_lcSlider) return lights::setBrightness(g_lcLamp, lv_slider_get_value(s));
+  for (const LampCard& c : g_lampCards) {
+    if (c.slider == s) lights::setBrightness(c.id, lv_slider_get_value(s));
+  }
+}
+
+/// The three buttons of a shutter; data = card * 3 + button.
+static void onLampMove(lv_event_t* e) {
+  int data = (int)(intptr_t)lv_event_get_user_data(e);
+  lights::moveCover(g_lampCards[data / 3].id, 1 - data % 3);
+}
+
+static void onLampSwatch(lv_event_t* e) {
+  const LampCard& c = g_lampCards[(size_t)(intptr_t)lv_event_get_user_data(e)];
+  g_lcLamp = c.id;
+  setText(g_lcTitle, lv_label_get_text(c.name));
+  g_seenLamps = 0;
+  showPanel(g_lcPanel, true);
+}
+
+static lv_color_t hueColor(int hue) {
+  return hue == lights::kNoHue ? lv_color_hex(0xFFF1DC) : lv_color_hsv_to_rgb(hue, 90, 100);
+}
+
+static void buildLampColour(lv_obj_t* screen) {
+  g_lcPanel = addPanel(screen, "", [](lv_event_t*) { showPanel(g_lcPanel, false); });
+  g_lcTitle = text(g_lcPanel, 12, 10, 290, &font_jost_22, C_TEXT);
+  for (int i = 0; i < kHueCount; i++) {
+    lv_obj_t* b = fill(box(g_lcPanel, 12 + i % 6 * 59, 62 + i / 6 * 62, 48, 48), 0, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_bg_color(b, hueColor(kHues[i]), 0);
+    lv_obj_set_style_outline_color(b, lv_color_hex(C_TEXT), 0);
+    lv_obj_set_style_outline_pad(b, 2, 0);
+    lv_obj_set_clickable(b, true);
+    lv_obj_set_ext_click_area(b, 5);
+    lv_obj_add_event_cb(b, [](lv_event_t* e) { lights::setHue(g_lcLamp, (int)(intptr_t)lv_event_get_user_data(e)); },
+                        LV_EVENT_PRESSED, (void*)(intptr_t)kHues[i]);
+    g_lcSwatches[i] = b;
+  }
+  text(g_lcPanel, 12, 200, 200, &font_sans_14, C_TEXT, tr("Light level"));
+  g_lcValue = text(g_lcPanel, 280, 200, 72, &font_sans_14, C_MUTED);
+  lv_obj_set_style_text_align(g_lcValue, LV_TEXT_ALIGN_RIGHT, 0);
+  g_lcSlider = slider(g_lcPanel, 19, 238, 326, 1, 100, onLampDim);
+}
+
+static void updateLampColour(const lights::State& s) {
+  for (const lights::Lamp& l : s.lamps) {
+    if (l.id() != g_lcLamp) continue;
+    for (int i = 0; i < kHueCount; i++) {
+      bool chosen = l.on && l.online && kHues[i] == l.hue;
+      lv_obj_set_style_outline_width(g_lcSwatches[i], chosen ? 3 : 0, 0);
+    }
+    setSlider(g_lcSlider, l.brightness);
+    setText(g_lcValue, percent(l.brightness));
+  }
+}
+
+// ---- Categories ----
+
+/// Puts buttons next to each other and starts a new row when one no longer fits,
+/// so none ever falls off the screen.
+struct ChipFlow {
+  lv_obj_t* parent;
+  int width, pad, height, gap;
+  int x = 0, y = 0;
+
+  int bottom() const { return y + height; }
+
+  void add(const String& label, bool chosen, lv_event_cb_t cb, intptr_t data) {
+    lv_point_t size;
+    lv_text_get_size(&size, label.c_str(), &font_sans_12, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    int w = std::min((int)size.x + 2 * pad, width);
+    if (x > 0 && x + w > width) {
+      x = 0;
+      y += height + gap;
+    }
+    lv_obj_t* c = fill(box(parent, x, y, w, height), chosen ? C_PRIMARY : C_CARD, height / 2);
+    border(c, chosen ? C_PRIMARY : C_BORDER);
+    tappable(c, chosen ? C_PRIMARY_DIM : C_HIGHEST, cb, data);
+    // A very long name ends in dots.
+    bool tooLong = w < size.x + 2 * pad;
+    lv_obj_center(text(c, 0, 0, tooLong ? w - 2 * pad : 0, &font_sans_12, chosen ? C_ON_PRIMARY : C_TEXT, label.c_str()));
+    x += w + gap;
+  }
+};
+
+/// The categories in use, optionally with all fixed ones added.
+static std::vector<String> lampGroups(const lights::State& s, bool all) {
+  std::vector<String> groups;
+  for (const char* g : kGroups) {
+    bool used = std::any_of(s.lamps.begin(), s.lamps.end(), [&](const lights::Lamp& l) { return l.shown && l.group == g; });
+    if (used || all) groups.push_back(g);
+  }
+  for (const lights::Lamp& l : s.lamps) {
+    if (l.group.length() == 0 || !(l.shown || all)) continue;
+    if (std::find(groups.begin(), groups.end(), l.group) == groups.end()) groups.push_back(l.group);
+  }
+  return groups;
+}
+
+static void onLampGroup(lv_event_t* e) {
+  int i = (int)(intptr_t)lv_event_get_user_data(e);
+  g_laGroup = i < 0 ? String() : g_laGroups[i];
+  showPage(Page::Lights);  // closes a panel that is still open
+  g_seenLamps = 0;
+  lv_obj_scroll_to_y(g_laList, 0, LV_ANIM_OFF);
+}
+
+static void updateLampGroups(const lights::State& s) {
+  g_laGroups = lampGroups(s, false);
+  if (std::find(g_laGroups.begin(), g_laGroups.end(), g_laGroup) == g_laGroups.end()) g_laGroup = "";
+  String key = g_laGroup;
+  for (const String& g : g_laGroups) key += "\n" + g;
+  if (key == g_laRoomsFor) return;
+  g_laRoomsFor = key;
+  setText(g_laTitle, g_laGroup.length() == 0 ? String(tr("Lights")) : String(tr(g_laGroup.c_str())));
+  int scrolled = lv_obj_get_scroll_y(g_laRooms);
+  lv_obj_clean(g_laRooms);
+  for (int i = -1; i < (int)g_laGroups.size(); i++) {
+    bool on = i < 0 ? g_laGroup.length() == 0 : g_laGroup == g_laGroups[i];
+    lv_obj_t* b = box(g_laRooms, 0, (i + 1) * 34, kNavW - 9, 32);
+    lv_obj_set_style_radius(b, 12, 0);
+    lv_obj_set_style_bg_opa(b, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(b, lv_color_hex(C_NAV_ACTIVE), 0);
+    tappable(b, C_HIGH, onLampGroup, i);
+    text(b, 12, 8, kNavW - 29, &font_sans_12, on ? C_PRIMARY : C_TEXT, tr(i < 0 ? "Everything" : g_laGroups[i].c_str()));
+  }
+  lv_obj_update_layout(g_laRooms);
+  lv_obj_scroll_to_y(g_laRooms, scrolled, LV_ANIM_OFF);
+}
+
+/// Column with the categories, on top of the usual menu.
+static void buildLampRooms(lv_obj_t* screen) {
+  g_laNav = fill(box(screen, 0, 0, kNavW, kDisplayHeight), C_LOW, 0);
+  lv_obj_set_clickable(g_laNav, true);  // keeps touches away from the menu below
+  lv_obj_set_style_border_width(g_laNav, 1, 0);
+  lv_obj_set_style_border_side(g_laNav, LV_BORDER_SIDE_RIGHT, 0);
+  lv_obj_set_style_border_color(g_laNav, lv_color_hex(C_BORDER), 0);
+  lv_obj_t* back = fill(box(g_laNav, 4, 5, kNavW - 9, 36), C_CARD, 12);
+  border(back, C_BORDER);
+  instant(back, C_HIGHEST, 4, [](lv_event_t*) {
+    showPage(Page::Now);
+    lv_indev_wait_release(lv_indev_active());
+  });
+  lv_obj_align(icon(back, &sonos_icon_back, C_TEXT), LV_ALIGN_LEFT_MID, 3, 0);
+  lv_obj_align(text(back, 0, 0, 0, &font_sans_12, C_TEXT, tr("Back")), LV_ALIGN_LEFT_MID, 32, 0);
+  g_laRooms = scrollList(g_laNav, 4, 48, kNavW - 8, kDisplayHeight - 48);
+}
+
+// ---- Name and category of a device ----
+
+static void newLampGroup(const String& value) {
+  String name = value;
+  name.trim();
+  if (name.length() == 0) return;
+  // "kitchen" is the same category as "Kitchen".
+  for (const String& g : lampGroups(lights::state(), true)) {
+    if (g.equalsIgnoreCase(name) || name.equalsIgnoreCase(tr(g.c_str()))) name = g;
+  }
+  lights::setGroup(g_lsChosen, name);
+}
+
+static void onLampDetailGroup(lv_event_t* e) {
+  int i = (int)(intptr_t)lv_event_get_user_data(e);
+  if (i == (int)g_ldGroups.size()) return askText(tr("New category"), "", 1, newLampGroup);
+  lights::setGroup(g_lsChosen, i < 0 ? String() : g_ldGroups[i]);
+}
+
+static void buildLampDetail(lv_obj_t* screen) {
+  g_ldPanel = addPanel(screen, "", [](lv_event_t*) { showPanel(g_ldPanel, false); });
+  g_ldTitle = text(g_ldPanel, 12, 10, 290, &font_jost_22, C_TEXT, tr("Device"));
+  lv_obj_t* name = card(g_ldPanel, 12, 54, 340, 48);
+  instant(name, C_HIGH, 0, [](lv_event_t*) {
+    askText(tr("Name on the screen"), lv_label_get_text(g_ldName), 1,
+            [](const String& value) { lights::setName(g_lsChosen, value); });
+  });
+  text(name, 12, 7, 200, &font_sans_12, C_MUTED, tr("Name (tap to change)"));
+  g_ldName = text(name, 12, 23, 316, &font_sans_14b, C_TEXT);
+  text(g_ldPanel, 12, 112, 300, &font_sans_12, C_MUTED, tr("Category"));
+  g_ldChips = scrollList(g_ldPanel, 12, 132, 348, 140);
+}
+
+static void updateLampDetail(const lights::State& s) {
+  for (const lights::Lamp& l : s.lamps) {
+    if (l.id() != g_lsChosen) continue;
+    setText(g_ldName, l.name);
+    g_ldGroups = lampGroups(s, true);
+    String key = l.group;
+    for (const String& g : g_ldGroups) key += "\n" + g;
+    if (key == g_ldChipsFor) return;
+    g_ldChipsFor = key;
+    lv_obj_clean(g_ldChips);
+    ChipFlow flow{g_ldChips, 340, 12, 30, 8};
+    int count = (int)g_ldGroups.size();
+    for (int i = -1; i <= count; i++) {
+      const char* name = tr(i < 0 ? "None" : i == count ? "+ New" : g_ldGroups[i].c_str());
+      flow.add(name, i < 0 ? l.group.length() == 0 : i < count && l.group == g_ldGroups[i], onLampDetailGroup, i);
+    }
+    box(g_ldChips, 0, flow.bottom(), 1, 8);
+    return;
+  }
+}
+
+// ---- Linking Smart Life ----
+
+static void showLifeSetup(bool open) {
+  if (!open) smartlife::cancel();
+  g_seenLamps = 0;
+  showPanel(g_slPanel, open);
+}
+
+static void buildLifeSetup(lv_obj_t* screen) {
+  g_slPanel = addPanel(screen, "Smart Life", [](lv_event_t*) { showLifeSetup(false); });
+  g_slText = text(g_slPanel, 12, 48, 0, &font_sans_14, C_TEXT);
+  g_slStart = fill(box(g_slPanel, 12, 226, 150, 38), C_PRIMARY, 19);
+  instant(g_slStart, C_PRIMARY_DIM, 8, [](lv_event_t*) {
+    askText(tr("User code from Smart Life"), "", 4, [](const String& value) { smartlife::pair(value); });
+  });
+  lv_obj_center(text(g_slStart, 0, 0, 0, &font_sans_14b, C_ON_PRIMARY, tr("Enter code")));
+  // A QR code needs a white edge.
+  g_slPaper = fill(box(g_slPanel, 12, 58, 204, 204), 0xFFFFFF, 8);
+  g_slCode = lv_qrcode_create(g_slPaper);
+  lv_qrcode_set_size(g_slCode, 180);
+  lv_obj_center(g_slCode);
+}
+
+static void updateLifeSetup() {
+  smartlife::State s = smartlife::state();
+  bool scan = s.stage == smartlife::Stage::Scan;
+  if (g_slStage == smartlife::Stage::Fetching && s.stage == smartlife::Stage::Idle && s.error.length() == 0) setHidden(g_slPanel, true);
+  if (scan && g_slStage != s.stage) lv_qrcode_update(g_slCode, s.qr.c_str(), s.qr.length());
+  g_slStage = s.stage;
+  setHidden(g_slPaper, !scan);
+  setHidden(g_slStart, s.stage != smartlife::Stage::Idle);
+  String message;
+  if (scan) {
+    message = tr("Open the Smart\nLife app, tap +\nand choose Scan.\n\nThen confirm\nin the app.");
+  } else if (s.stage == smartlife::Stage::Asking) {
+    message = tr("Asking for a QR code...");
+  } else if (s.stage == smartlife::Stage::Fetching) {
+    message = tr("Fetching devices...");
+    if (s.total > 0) message += "\n" + String(s.done) + " / " + String(s.total);
+  } else {
+    message = tr("1. Find your user code in the Smart Life app:\n    Me, gear, Account and Security.\n"
+                 "2. Enter that code here.\n3. Scan the QR code that appears with the app.");
+    if (s.error.length() > 0) message += "\n\n" + trf("Failed: %s", s.error);
+    if (s.units > 0) {
+      message += "\n\n" + trf("Devices: %s", String(s.units)) + ", " + trf("on your wifi: %s", String(s.located)) + ", " +
+                 trf("answering: %s", String(s.answering));
+      message += "\n" + trf("Announcements: %s", String(s.heard)) + ", " + trf("readable: %s", String(s.understood));
+      if (s.trouble.length() > 0) message += "\n" + s.trouble;
+    }
+    if (s.viaHub > 0) message += "\n\n" + trf("Behind a Smart Life hub, does not work here: %s", String(s.viaHub));
+  }
+  setText(g_slText, message);
+  if (lv_obj_get_x(g_slText) != (scan ? 230 : 12)) lv_obj_set_x(g_slText, scan ? 230 : 12);
+}
+
+static void showLampSetup(bool open) {
+  // While something is missing, search once by itself; after that only when asked.
+  lights::State s = lights::state();
+  if (open && (s.lamps.empty() || (s.hub == lights::Hub::None && !s.searched))) lights::search();
+  g_seenLamps = 0;
+  showPanel(g_lsPanel, open);
+}
+
+static void buildLamps(lv_obj_t* screen) {
+  lv_obj_t* p = addPage(screen, Page::Lights, nullptr);
+  g_laTitle = text(p, 12, 10, 226, &font_jost_22, C_TEXT, tr("Lights"));
+  buildLampRooms(screen);
+  lv_obj_t* setup = headerPill(p, 108, C_CARD, true);
+  instant(setup, C_HIGHEST, 11, [](lv_event_t*) { showLampSetup(true); });
+  lv_obj_center(text(setup, 0, 0, 0, &font_sans_12, C_TEXT, tr("Choose lights")));
+  g_laList = scrollList(p, 12, 50, 348, 222);
+}
+
+static void buildLampSetup(lv_obj_t* screen) {
+  g_lsPanel = addPanel(screen, tr("Choose lights"), [](lv_event_t*) { showLampSetup(false); });
+  g_lsStatus = text(g_lsPanel, 12, 42, 240, &font_sans_12, C_MUTED);
+  roundButton(g_lsPanel, 264, 9, 38, &sonos_icon_sync_18, C_BUTTON, C_BUTTON_DOWN, C_TEXT, 5,
+              [](lv_event_t*) { lights::search(); });
+  lv_obj_t* life = fill(box(g_lsPanel, 171, 14, 82, 28), C_CARD, 14);
+  border(life, C_BORDER);
+  instant(life, C_HIGHEST, 6, [](lv_event_t*) { showLifeSetup(true); });
+  lv_obj_center(text(life, 0, 0, 0, &font_sans_12, C_TEXT, "Smart Life"));
+  g_lsList = scrollList(g_lsPanel, 12, 64, 348, 208);
+  // Only visible while there is an iHost that is not linked yet.
+  g_lsHub = card(g_lsPanel, 12, 64, 340, 48, C_LOW, C_PRIMARY_DIM);
+  instant(g_lsHub, C_HIGH, 0, [](lv_event_t*) { lights::pairHub(); });
+  g_lsHubName = text(g_lsHub, 12, 7, 316, &font_sans_14b, C_TEXT);
+  g_lsHubStatus = text(g_lsHub, 12, 26, 316, &font_sans_12, C_PRIMARY);
+}
+
+/// Almost everything behind a plug or switch is a light.
+static const lv_image_dsc_t* lampIcon(const lights::Lamp& l) {
+  if (l.kind == lights::Kind::Sensor) return &sonos_icon_door;
+  if (l.kind == lights::Kind::Cover) return &sonos_icon_shutter;
+  String name = l.name;
+  name.toLowerCase();
+  bool printer = name.indexOf("printer") >= 0;
+  return printer ? &sonos_icon_printer : &sonos_icon_lamp;
+}
+
+/// A normal device takes one cell; a shutter or dimmable light takes two, with the
+/// controls in the second cell.
+static const int kLampW = 109, kLampH = 64, kLampGap = 6;
+
+static void rebuildLampCards(const std::vector<lights::Lamp>& lamps) {
+  int scrolled = lv_obj_get_scroll_y(g_laList);
+  lv_obj_clean(g_laList);
+  g_lampCards.clear();
+  std::vector<int> used;  // number of occupied cells out of three, per row
+  for (size_t i = 0; i < lamps.size(); i++) {
+    LampCard c;
+    c.id = lamps[i].id();
+    bool cover = lamps[i].kind == lights::Kind::Cover;
+    bool colour = lamps[i].kind == lights::Kind::Colour;
+    int cells = cover || lamps[i].dimmable() ? 2 : 1;
+    size_t row = 0;
+    while (row < used.size() && used[row] + cells > 3) row++;
+    if (row == used.size()) used.push_back(0);
+    c.card = card(g_laList, used[row] * (kLampW + kLampGap), (int)row * (kLampH + kLampGap),
+                  cells * kLampW + (cells - 1) * kLampGap, kLampH);
+    used[row] += cells;
+    // A door sensor can only be read, a shutter has its own buttons.
+    if (lamps[i].kind != lights::Kind::Sensor && !cover) tappable(c.card, C_HIGH, onLamp, (intptr_t)i);
+    c.icon = icon(c.card, lampIcon(lamps[i]), C_MUTED);
+    lv_obj_set_pos(c.icon, 8, 6);
+    c.status = text(c.card, 34, 9, 67, &font_sans_12, C_MUTED);
+    lv_obj_set_style_text_align(c.status, LV_TEXT_ALIGN_RIGHT, 0);
+    c.name = text(c.card, 9, 31, 94, &font_sans_12, C_TEXT);
+    lv_obj_set_height(c.name, 2 * lv_font_get_line_height(&font_sans_12));  // a long name gets two lines
+    c.slider = c.swatch = nullptr;
+    for (int m = 0; cover && m < 3; m++) {
+      static const lv_image_dsc_t* const signs[3] = {&sonos_icon_up, &sonos_icon_stop, &sonos_icon_down};
+      lv_obj_t* b = fill(box(c.card, 106 + m * 38, 10, 35, 42), C_BUTTON, 10);
+      tappable(b, C_BUTTON_DOWN, onLampMove, (intptr_t)(i * 3 + m));
+      c.moves[m] = icon(b, signs[m], C_TEXT);
+      lv_obj_center(c.moves[m]);
+    }
+    if (colour) {
+      c.swatch = fill(box(c.card, 108, 17, 28, 28), C_TEXT, LV_RADIUS_CIRCLE);
+      lv_obj_set_style_border_width(c.swatch, 2, 0);
+      lv_obj_set_style_border_color(c.swatch, lv_color_hex(C_BORDER), 0);
+      tappable(c.swatch, C_TEXT, onLampSwatch, (intptr_t)i);
+      lv_obj_set_ext_click_area(c.swatch, 6);
+    }
+    if (lamps[i].dimmable()) {
+      c.slider = slider(c.card, colour ? 154 : 120, 27, colour ? 50 : 84, 1, 100, onLampDim);
+      lv_obj_set_ext_click_area(c.slider, 12);
+    }
+    g_lampCards.push_back(c);
+  }
+  if (lamps.empty()) emptyNote(g_laList, tr("No lights yet.\nTap Choose lights."));
+  else box(g_laList, 0, (int)used.size() * (kLampH + kLampGap), 1, 2);  // ruimte onderaan
+  lv_obj_update_layout(g_laList);
+  lv_obj_scroll_to_y(g_laList, scrolled, LV_ANIM_OFF);
+}
+
+static String lampStatus(const lights::Lamp& l) {
+  if (!l.online) return tr("No answer");
+  if (l.kind == lights::Kind::Sensor) return tr(l.on ? "Open" : "Closed");
+  if (l.kind == lights::Kind::Cover) return tr(l.move > 0 ? "Up" : l.move < 0 ? "Down" : "Stopped");
+  if (!l.on) return tr("Off");
+  return l.dimmable() ? percent(l.brightness) : String(tr("On"));
+}
+
+static void updateLampCards(const lights::State& s) {
+  std::vector<lights::Lamp> lamps;
+  for (const lights::Lamp& l : s.lamps) {
+    if (l.shown && (g_laGroup.length() == 0 || l.group == g_laGroup)) lamps.push_back(l);
+  }
+  bool rebuild = lamps.size() != g_lampCards.size() || lamps.empty();
+  for (size_t i = 0; !rebuild && i < lamps.size(); i++) rebuild = g_lampCards[i].id != lamps[i].id();
+  if (rebuild) rebuildLampCards(lamps);
+  for (size_t i = 0; i < lamps.size(); i++) {
+    const LampCard& c = g_lampCards[i];
+    const lights::Lamp& l = lamps[i];
+    // Another name can give another icon.
+    if (lv_image_get_src(c.icon) != lampIcon(l)) lv_image_set_src(c.icon, lampIcon(l));
+    if (l.kind == lights::Kind::Sensor) {
+      // Open stands out with an orange border, but does not look like a light that is on.
+      bool open = l.on && l.online;
+      setText(c.name, l.name);
+      setText(c.status, lampStatus(l));
+      lv_obj_set_style_border_color(c.card, lv_color_hex(open ? C_PRIMARY : C_BORDER), 0);
+      lv_obj_set_style_text_color(c.name, lv_color_hex(l.online ? C_TEXT : C_MUTED), 0);
+      lv_obj_set_style_text_color(c.status, lv_color_hex(open ? C_PRIMARY : C_MUTED), 0);
+      setIconColor(c.icon, open ? C_PRIMARY : C_MUTED);
+      continue;
+    }
+    if (l.kind == lights::Kind::Cover) {
+      setText(c.name, l.name);
+      setText(c.status, lampStatus(l));
+      lv_obj_set_style_text_color(c.name, lv_color_hex(l.online ? C_TEXT : C_MUTED), 0);
+      for (int m = 0; m < 3; m++) setIconColor(c.moves[m], !l.online ? C_MUTED : m != 1 && l.move == 1 - m ? C_PRIMARY : C_TEXT);
+      continue;
+    }
+    // Only the lamp lights up, not the whole button.
+    bool on = l.on && l.online;
+    setText(c.name, l.name);
+    setText(c.status, lampStatus(l));
+    lv_obj_set_style_text_color(c.name, lv_color_hex(l.online ? C_TEXT : C_MUTED), 0);
+    setIconColor(c.icon, on ? C_PRIMARY : C_MUTED);
+    if (c.swatch != nullptr) {
+      lv_obj_set_style_bg_color(c.swatch, hueColor(l.hue), 0);
+      lv_obj_set_style_bg_color(c.swatch, hueColor(l.hue), LV_STATE_PRESSED);
+    }
+    if (c.slider == nullptr) continue;
+    setSlider(c.slider, l.brightness);
+    lv_obj_set_style_bg_color(c.slider, lv_color_hex(on ? C_PRIMARY : C_MUTED), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(c.slider, lv_color_hex(on ? C_PRIMARY : C_MUTED), LV_PART_KNOB);
+  }
+}
+
+static void onLampName(lv_event_t* e) {
+  g_lsChosen = g_lampRows[(size_t)(intptr_t)lv_event_get_user_data(e)].id;
+  g_seenLamps = 0;
+  updateLampDetail(lights::state());
+  showPanel(g_ldPanel, true);
+}
+
+static void onLampShown(lv_event_t* e) {
+  const LampRow& r = g_lampRows[(size_t)(intptr_t)lv_event_get_user_data(e)];
+  lights::setShown(r.id, lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED));
+}
+
+static void updateLampSetup(const lights::State& s) {
+  String status = tr("Tap a device for name and category");
+  if (s.searching) status = tr("Looking for devices...");
+  else if (s.searched && s.locked > 0) status = tr("Shelly with a password: does not work here");
+  else if (s.searched && s.old > 0) status = tr("First generation Shelly: does not work");
+  else if (s.lamps.empty()) status = "";
+  setText(g_lsStatus, status);
+  lv_obj_set_style_text_color(g_lsStatus, lv_color_hex(s.searching ? C_PRIMARY : C_MUTED), 0);
+  bool pairing = s.hub == lights::Hub::Pairing;
+  bool hub = pairing || s.hub == lights::Hub::Found;
+  if (lv_obj_is_hidden(g_lsHub) == hub) {
+    setHidden(g_lsHub, !hub);
+    lv_obj_set_y(g_lsList, hub ? 118 : 64);
+    lv_obj_set_height(g_lsList, hub ? 154 : 208);
+  }
+  setText(g_lsHubName, tr(pairing ? "Tap Allow on the iHost" : "Link iHost"));
+  setText(g_lsHubStatus, tr(pairing ? "Open ihost.local in your browser within 5 minutes" : "For your Sonoffs. Tap to start"));
+  bool rebuild = s.lamps.size() != g_lampRows.size() || s.lamps.empty();
+  for (size_t i = 0; !rebuild && i < s.lamps.size(); i++) rebuild = g_lampRows[i].id != s.lamps[i].id();
+  if (rebuild) {
+    lv_obj_clean(g_lsList);
+    g_lampRows.clear();
+    for (size_t i = 0; i < s.lamps.size(); i++) {
+      LampRow r;
+      r.id = s.lamps[i].id();
+      lv_obj_t* c = card(g_lsList, 0, (int)i * 54, 340, 48);
+      tappable(c, C_HIGH, onLampName, (intptr_t)i);
+      r.name = text(c, 12, 7, 260, &font_sans_14b, C_TEXT);
+      r.status = text(c, 12, 26, 260, &font_sans_12, C_MUTED);
+      r.shown = toggle(c, 290, 13, 36, 20, onLampShown, (intptr_t)i);
+      g_lampRows.push_back(r);
+    }
+    if (s.lamps.empty()) emptyNote(g_lsList, tr(s.searching ? "One moment" : "Nothing found"));
+    else box(g_lsList, 0, (int)s.lamps.size() * 54, 1, 2);
+  }
+  for (size_t i = 0; i < s.lamps.size(); i++) {
+    const LampRow& r = g_lampRows[i];
+    const lights::Lamp& l = s.lamps[i];
+    setText(r.name, l.name);
+    String what = l.kind == lights::Kind::Sensor ? String(tr("door sensor"))
+                  : l.kind == lights::Kind::Hub    ? String(tr("switch"))
+                  : l.kind == lights::Kind::Socket ? String(tr("plug"))
+                  : l.kind == lights::Kind::Cover  ? String(tr("shutter"))
+                  : l.viaLife()                    ? String(tr("light"))
+                                                   : trf("output %s", String(l.channel + 1));
+    String now = lampStatus(l);
+    now.toLowerCase();
+    setText(r.status, joinDot(joinDot(l.group.length() > 0 ? String(tr(l.group.c_str())) : l.model, what), now));
+    lv_obj_set_style_text_color(r.status, lv_color_hex(l.online && l.on ? C_PRIMARY : C_MUTED), 0);
+    setToggle(r.shown, l.shown);
+  }
+}
+
+static void updateLamps() {
+  lights::State s = lights::state();
+  updateLampGroups(s);
+  updateLampCards(s);
+  if (!lv_obj_is_hidden(g_lsPanel)) updateLampSetup(s);
+  if (!lv_obj_is_hidden(g_ldPanel)) updateLampDetail(s);
+  if (!lv_obj_is_hidden(g_lcPanel)) updateLampColour(s);
+  updateLifeSetup();
 }
 
 // ---------------------------------------------------------------------------
@@ -2425,6 +3124,11 @@ static void updateClock() {
   setText(g_slDate, String(tr(days[t.tm_wday])) + " " + String(t.tm_mday) + " " + tr(months[t.tm_mon]));
 }
 
+static void sleepLight() {
+  if (g_dark) light(0);
+  else light(g_autoDim && kDimPercent < g_brightness ? kDimPercent : g_brightness);
+}
+
 static void sleepNow() {
   g_asleep = true;
   if (g_saver) {
@@ -2432,11 +3136,29 @@ static void sleepNow() {
     setHidden(g_sleep, false);
     app::setPage(Page::Sleep);
   }
-  if (g_autoDim) light(kDimPercent < g_brightness ? kDimPercent : g_brightness);
+  sleepLight();
+}
+
+/// Turns the screen off when nothing plays and back on (dimmed) when music starts.
+static void updateDark(uint32_t now) {
+  bool music;
+  {
+    app::Lock lock;
+    const app::State& s = app::state();
+    music = s.playing && !s.tv;
+  }
+  if (music) g_musicAt = now;
+  uint32_t wait = g_offMinutes * 60000U;
+  bool dark = wait > 0 && now - g_musicAt > wait && lv_display_get_inactive_time(nullptr) > wait;
+  if (dark == g_dark) return;
+  g_dark = dark;
+  if (dark && !g_asleep) sleepNow();
+  else if (g_asleep) sleepLight();
 }
 
 static void wakeUp() {
   g_asleep = false;
+  g_dark = false;
   setHidden(g_sleep, true);
   light(g_brightness);
   app::setPage(lv_obj_is_hidden(g_waPanel) ? g_page : Page::Alarms);
@@ -2509,16 +3231,20 @@ static void onTick(lv_timer_t*) {
   if (changed(g_seenVolume, app::versions.volume)) updateVolume();
   if (g_page == Page::Music && changed(g_seenMusic, app::versions.music)) updateMusic();
   // Do not rebuild while scrolling or pressing.
-  bool busy = lv_obj_is_scrolling(g_quList) || lv_indev_get_state(lv_indev_get_next(nullptr)) == LV_INDEV_STATE_PRESSED;
+  bool busy = isMoving(g_quList) || lv_indev_get_state(lv_indev_get_next(nullptr)) == LV_INDEV_STATE_PRESSED;
   if (g_page == Page::Queue && !busy && changed(g_seenQueue, app::versions.queue)) updateQueue();
   if (g_waArmedAt != 0 && now - g_waArmedAt > 3000) {
     g_waArmedAt = 0;
     g_seenAlarms = 0;
   }
-  if (!lv_obj_is_hidden(g_waPanel) && !lv_obj_is_scrolling(g_waList) &&
+  if (!lv_obj_is_hidden(g_waPanel) && !isMoving(g_waList) &&
       lv_indev_get_state(lv_indev_get_next(nullptr)) != LV_INDEV_STATE_PRESSED &&
       changed(g_seenAlarms, app::versions.alarms))
     updateAlarms();
+  if (g_page == Page::Lights && changed(g_seenLamps, lights::version)) updateLamps();
+  if (g_slStage == smartlife::Stage::Scan && !lv_obj_is_hidden(g_slPanel)) {
+    lv_display_trigger_activity(nullptr);  // do not dim while scanning
+  }
   if (changed(g_seenWifi, app::versions.wifi)) updateWifi();
   static bool started = false;
   if (!started && now > 1500) {
@@ -2535,7 +3261,7 @@ static void onTick(lv_timer_t*) {
   }
   if (changed(g_seenNas, nas::version)) updateNas();
   // Only ask for covers when the list stands still.
-  if (g_naWishesDirty && !lv_obj_is_hidden(g_naPanel) && !lv_obj_is_scrolling(g_naList)) {
+  if (g_naWishesDirty && !lv_obj_is_hidden(g_naPanel) && !isMoving(g_naList)) {
     g_naWishesDirty = false;
     applyThumbWishes();
   }
@@ -2580,6 +3306,7 @@ static void onTick(lv_timer_t*) {
   } else if ((g_autoDim || g_saver) && lv_display_get_inactive_time(nullptr) > kDimAfterMs) {
     sleepNow();
   }
+  updateDark(now);
 }
 
 void uiInit() {
@@ -2590,6 +3317,7 @@ void uiInit() {
     g_saver = prefs.getBool("klok", true);
     setLanguage((Language)constrain((int)prefs.getInt("taal", 0), 0, kLanguages - 1));
     g_layout = constrain((int)prefs.getInt("toetsen", 0), 0, 2);
+    g_offMinutes = constrain((int)prefs.getInt("uit", 2), 0, 30);
     prefs.end();
   }
   loadSaved();
@@ -2600,6 +3328,8 @@ void uiInit() {
   lv_obj_set_scrollable(screen, false);
   // A finger always trembles a bit: only 16 pixels count as scrolling.
   lv_indev_set_scroll_limit(lv_indev_get_next(nullptr), 16);
+  lv_indev_add_event_cb(lv_indev_get_next(nullptr), onTouch, LV_EVENT_PRESSED, nullptr);
+  lv_indev_add_event_cb(lv_indev_get_next(nullptr), onTouch, LV_EVENT_CLICKED, nullptr);
   buildNav(screen);
   buildNow(screen);
   buildRooms(screen);
@@ -2607,11 +3337,16 @@ void uiInit() {
   buildQueue(screen);
   buildVolume(screen);
   buildGroups(screen);
+  buildLamps(screen);
   buildSettings(screen);
   buildTimerPanel(screen);
   buildAlarms(screen);
   buildNas(screen);
   buildWifi(screen);
+  buildLampSetup(screen);
+  buildLampDetail(screen);
+  buildLampColour(screen);
+  buildLifeSetup(screen);
   buildKeyboard(screen);
   buildSleep(screen);
 

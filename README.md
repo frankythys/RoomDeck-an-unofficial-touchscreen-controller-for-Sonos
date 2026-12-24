@@ -1,16 +1,18 @@
 # RoomDeck
 
-**An unofficial touchscreen controller for Sonos, on an inexpensive ready-made board. No soldering, no cloud, no phone.**
+**An unofficial touchscreen controller for Sonos, and for the lights, plugs and shutters around it: Shelly, Smart Life and Sonoff iHost. On an inexpensive ready-made board, without soldering.**
 
 Made by **Franky Thys** · [shapecode.be](https://shapecode.be)
 
-![RoomDeck showing Now Playing, Rooms and the clock](docs/images/hero.png)
+![RoomDeck showing Now Playing, Lights and the clock](docs/images/hero.png)
 
-Sonos once sold its own remotes and then stopped. RoomDeck brings the idea back: a small screen on your wall, desk or nightstand that is always on and does one thing well.
+Sonos once sold its own remotes and then stopped. RoomDeck brings the idea back: a small screen on your wall, desk or nightstand that is always on. It controls your music, and since version 0.10 your lights too.
 
-> **Status: 0.9, work in progress.** The interface and all speaker commands have been tested in a simulator. An earlier Dutch version runs on the real board at home; this English version is still being tested on hardware. Found a problem? Please open an issue.
+> **Status: 0.10, work in progress.** The Dutch version it is based on runs on the real board at home, with Sonos, Shelly, Smart Life and iHost devices. This version, in English and Dutch, compiles and has been tested in a simulator, but not yet on the board itself. Found a problem? Please open an issue.
 
 ## What it does
+
+### Music (Sonos)
 
 - **Now Playing**: album cover, seek, previous/next, shuffle, repeat, volume and mute
 - **Rooms**: see what plays where, pick a group to control, stop everything in one tap
@@ -19,11 +21,27 @@ Sonos once sold its own remotes and then stopped. RoomDeck brings the idea back:
 - **Queue**: play, move, remove, clear
 - **Volume**: for the group and per room, with mute per room
 - **Alarms and sleep timer**
-- **Screensaver** with a clock and the current cover
 - **Optional: music from an old NAS** that Sonos itself can no longer read
-- English and Dutch, with a QWERTY, AZERTY or QWERTZ on-screen keyboard
 
-Everything stays inside your own network. RoomDeck talks directly to your speakers.
+### Lights
+
+- **On and off** with one tap; dimmers get a slider, shutters get up, stop and down, color lights get a color picker
+- **By room**: give every device a name and a category, or make your own categories
+- **Finds devices by itself** and shows only the ones you choose
+
+| Brand | What works | What does not |
+|---|---|---|
+| **Shelly** | Plus, Pro, Gen3 and Gen4: switches and dimmers | First generation, and Shellys with a password |
+| **Smart Life** (Tuya) | Wifi plugs, switches, shutters and lights | Devices behind a hub (Zigbee, Bluetooth) |
+| **Sonoff iHost** | Single switches; door sensors are shown | Devices with several channels |
+
+### And also
+
+- **Screensaver** with a clock and the current cover; the screen switches off when no music plays
+- English and Dutch, with a QWERTY, AZERTY or QWERTZ on-screen keyboard
+- Everything is set up on the screen itself, nothing in the code
+
+RoomDeck talks directly to your speakers and devices over your own wifi. There is one exception: to link Smart Life you sign in once over the internet, with a QR code. That fetches the list of devices and their keys, which are stored on the board. After that Smart Life works locally too.
 
 ## What you need
 
@@ -33,6 +51,7 @@ Everything stays inside your own network. RoomDeck talks directly to your speake
 | **USB-C cable** | one that carries data, not only power |
 | **Power** | any USB phone charger |
 | **Speakers** | Sonos speakers on the same network |
+| **Lights** (optional) | Shelly, Smart Life or Sonoff iHost on the same network |
 
 > **Mind the last letter.** You need the **C** version (capacitive touch). The R version (resistive) and the N version (no touch) do not work.
 
@@ -40,7 +59,7 @@ That is all the hardware there is.
 
 ## Build it
 
-**[Follow the step-by-step tutorial](docs/tutorial.md)**, from an empty board to music. No programming needed: you install some software, copy the settings from a table and press Upload.
+**[Follow the step-by-step tutorial](docs/tutorial.md)**, from an empty board to music and lights. No programming needed: you install some software, copy the settings from a table and press Upload.
 
 Do you have music on a NAS that is too old for Sonos? Read [Music from an old NAS](docs/music-server.md) afterwards.
 
@@ -51,12 +70,15 @@ Do you have music on a NAS that is too old for Sonos? Read [Music from an old NA
 | ![Rooms](docs/images/05-rooms.png) | ![Groups](docs/images/13-groups.png) |
 | ![Music](docs/images/08-music.png) | ![Queue](docs/images/11-queue.png) |
 | ![Volume](docs/images/12-volume.png) | ![Alarms](docs/images/06-alarms.png) |
+| ![Lights](docs/images/19-lights.png) | ![Choosing a color](docs/images/23-light-color.png) |
 
-The artists, albums and covers in the screenshots are made up.
+The artists, albums, covers and devices in the screenshots are made up.
 
 ## For developers
 
-- `firmware/RoomDeck`: the Arduino sketch. The screen runs on core 1 and never waits for the network; all Sonos traffic runs in a task on core 0.
+- `firmware/RoomDeck`: the Arduino sketch. The screen runs on core 1 and never waits for the network; all network traffic runs in tasks on core 0.
+- `lights.cpp` does Shelly and the list of devices, `ihost.cpp` the Sonoff iHost, and `smartlife.cpp` with the `tuya_*` files Smart Life.
+- Signing in to Smart Life uses the same route and the same public client ID as [Home Assistant](https://www.home-assistant.io/integrations/tuya/). It is not an agreement with Tuya, so Tuya could close that route. Linked devices are controlled locally and do not need it.
 - `music-server`: a small Node.js server without dependencies.
 - **Another language?** Copy the Dutch table in [`lang.cpp`](firmware/RoomDeck/lang.cpp) and translate the right-hand column. Pull requests are welcome.
 
@@ -68,4 +90,4 @@ I am Franky Thys, a developer from Belgium. Under the name **Shapecode** I desig
 
 [MIT](LICENSE). The fonts (Instrument Sans, Jost and Source Code Pro) have their own open license, see [`licenses`](licenses).
 
-RoomDeck is an independent hobby project. It is not made, approved or supported by Sonos. Sonos is a trademark of Sonos, Inc.
+RoomDeck is an independent hobby project. It is not made, approved or supported by Sonos, Shelly, Tuya, Sonoff or Home Assistant. Sonos is a trademark of Sonos, Inc.; the other names are trademarks of their owners.

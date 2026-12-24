@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <lvgl.h>
 #include "Arduino_GFX_Library.h"
 
 // Screen size.
@@ -30,3 +31,7 @@ void setBacklight(int percent);
 
 /// Returns the active Arduino_GFX instance.
 Arduino_GFX* displayGfx();
+
+/// Reports right after a scroll step that the contents of area went up this many
+/// lines (negative = down). Nothing else may cover that area.
+void displayShift(const lv_area_t& area, int up);
