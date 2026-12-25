@@ -1,5 +1,7 @@
 #include "smartlife.h"
 
+#include "faults.h"
+
 #include <Preferences.h>
 #include <WiFi.h>
 
@@ -335,6 +337,14 @@ static void noteCounts() {
   if (s.located == before.located && s.answering == before.answering && (s.heard == 0) == (before.heard == 0) &&
       s.trouble == before.trouble) {
     return;
+  }
+  if (s.answering == 0 && before.answering > 0) {
+    // Everything gone at once: that is not one device.
+    for (const Unit& u : g_units) {
+      if (u.why.length() == 0) continue;
+      faults::note("Smart Life: nothing answers, " + u.why);
+      break;
+    }
   }
   setStage(s);
 }

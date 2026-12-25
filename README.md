@@ -8,7 +8,7 @@ Made by **Franky Thys** · [shapecode.be](https://shapecode.be)
 
 Sonos once sold its own remotes and then stopped. RoomDeck brings the idea back: a small screen on your wall, desk or nightstand that is always on. It controls your music, and since version 0.10 your lights too.
 
-> **Status: 0.10, work in progress.** The Dutch version it is based on runs on the real board at home, with Sonos, Shelly, Smart Life and iHost devices. This version, in English and Dutch, compiles and has been tested in a simulator, but not yet on the board itself. Found a problem? Please open an issue.
+> **Status: version 19, work in progress.** From now on RoomDeck has the same number as the Dutch version it is based on, so 19 comes after 0.10. RoomDeck runs on a real board at home, but an earlier version crashed there inside the wifi code. Version 19 reconnects by itself and remembers the reason, but the cause of that crash is not fixed yet. The new parts have been tested in a simulator. Found a problem? Please open an issue.
 
 ## What it does
 
@@ -19,7 +19,7 @@ Sonos once sold its own remotes and then stopped. RoomDeck brings the idea back:
 - **Groups**: tick rooms and apply, ungroup, save quick groups
 - **Music**: your Sonos favorites, radio stations and Sonos playlists
 - **Queue**: play, move, remove, clear
-- **Volume**: for the group and per room, with mute per room
+- **Volume**: one slider sets the whole group to the same volume, and every room has its own slider and mute
 - **Alarms and sleep timer**
 - **Optional: music from an old NAS** that Sonos itself can no longer read
 

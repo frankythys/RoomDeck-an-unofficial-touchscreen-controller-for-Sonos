@@ -16,6 +16,7 @@
 #include "smartlife.h"
 #include "sonos_app.h"
 #include "nas.h"
+#include "faults.h"
 #include "sonos_icons.h"
 
 LV_FONT_DECLARE(font_jost_64)
@@ -28,7 +29,7 @@ LV_FONT_DECLARE(font_mono_12)
 
 using app::Page;
 
-#define VERSION "0.10"
+#define VERSION "19"
 
 // Colors of the design.
 static constexpr uint32_t C_PRIMARY = 0xF97316;
@@ -187,7 +188,7 @@ static bool g_grEdited = false;                       // ticked but not applied 
 static lv_obj_t *g_grHint, *g_grSplit, *g_grSplitText, *g_grApply, *g_grApplyText, *g_grChips, *g_grList;
 static lv_obj_t *g_grSave, *g_grSaveText;
 // Settings
-static lv_obj_t *g_seBrightText, *g_seWifi, *g_seIp, *g_seServer, *g_seVersion, *g_seLanguage, *g_seKeyboard, *g_seOff, *g_seSpeakers, *g_seBass, *g_seBassText, *g_seTreble,
+static lv_obj_t *g_seBrightText, *g_seWifi, *g_seIp, *g_seServer, *g_seVersion, *g_seFaults, *g_seLanguage, *g_seKeyboard, *g_seOff, *g_seSpeakers, *g_seBass, *g_seBassText, *g_seTreble,
     *g_seTrebleText, *g_seLoud;
 static int g_brightness = 75;
 static bool g_autoDim = true;
@@ -2542,7 +2543,9 @@ static void buildSettings(lv_obj_t* screen) {
   lv_obj_set_style_text_align(g_seVersion, LV_TEXT_ALIGN_CENTER, 0);
   text(p, 270, 19, 82, &font_sans_12, C_MUTED, trf("Version %s", VERSION).c_str());
   lv_obj_set_style_text_align(lv_obj_get_child(p, -1), LV_TEXT_ALIGN_RIGHT, 0);
-  box(list, 0, 568, 1, 8);
+  g_seFaults = text(list, 0, 572, 340, &font_sans_12, C_MUTED);
+  lv_label_set_long_mode(g_seFaults, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_set_height(g_seFaults, LV_SIZE_CONTENT);
 }
 
 static void updateLink() {
@@ -3287,6 +3290,8 @@ static void onTick(lv_timer_t*) {
   }
   updateProgress();
   updateTimer();
+  static uint32_t seenFaults = 0;
+  if (changed(seenFaults, faults::version)) setText(g_seFaults, faults::text().length() > 0 ? String(tr("Last problems:")) + "\n" + faults::text() : String());
   static uint32_t memoryAt = 0;
   if (g_page == Page::Settings && now - memoryAt > 2000) {
     memoryAt = now;

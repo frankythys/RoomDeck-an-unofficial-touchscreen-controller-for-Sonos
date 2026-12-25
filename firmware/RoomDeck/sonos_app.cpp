@@ -3,6 +3,8 @@
 
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
+#include <lwip/sockets.h>
 #include <time.h>
 
 #include <algorithm>
@@ -10,6 +12,7 @@
 
 #include "art.h"
 #include "config.h"
+#include "faults.h"
 #include "lang.h"
 
 namespace app {
@@ -169,7 +172,11 @@ void setGroupVolume(int volume) {
   Lock lock;
   volume = constrain(volume, 0, 100);
   g_state.groupVolume = volume;
-  g_holdGroupVol = millis() + kHoldMs;
+  // Every room gets exactly this volume.
+  for (size_t i = 0; i < g_state.rooms.size(); i++) {
+    if (g_state.rooms[i].active) g_state.rooms[i].volume = volume;
+  }
+  g_holdGroupVol = g_holdRoomVol = millis() + kHoldMs;
   pushSimple(CmdType::GroupVolume, volume);
   versions.volume++;
 }
@@ -1184,9 +1191,45 @@ static bool waitForCoordinator(const String& uuid) {
   return false;
 }
 
+/// Sets every room of the group to the same volume. Sonos itself would keep the
+/// differences between the rooms.
+static bool setEveryVolume(int volume, sonos::SonosError* err) {
+  const sonos::SonosGroup* g = groupOf(g_coord.uuid);
+  if (g == nullptr) return g_client.setGroupVolume(volume, err);
+  bool any = false, unreachable = false;
+  for (size_t i = 0; i < g->members.size(); i++) {
+    sonos::SonosError e;
+    if (clientFor(g->members[i].host).setVolume(volume, &e)) {
+      any = true;
+      continue;
+    }
+    // A speaker with a fixed volume refuses; the others still count.
+    unreachable = unreachable || e.upnpCode < 0;
+    *err = e;
+  }
+  return any && !unreachable;
+}
+
+/// Sets these rooms to one volume. A speaker that refuses does not stop the grouping.
+static void levelRooms(const std::vector<String>& uuids, int level) {
+  for (size_t i = 0; i < uuids.size(); i++) {
+    sonos::SonosRoom room;
+    if (!roomByUuid(uuids[i], room) || !clientFor(room.host).setVolume(level)) continue;
+    Lock lock;
+    for (size_t k = 0; k < g_state.rooms.size(); k++) {
+      if (g_state.rooms[k].uuid == uuids[i]) g_state.rooms[k].volume = level;
+    }
+    versions.volume++;
+  }
+}
+
 /// Makes a group of exactly the rooms in target.
 static bool applyGroup(const std::vector<String>& target, sonos::SonosError* err) {
+  sonos::SonosRoom main;
   auto wanted = [&](const String& uuid) { return std::find(target.begin(), target.end(), uuid) != target.end(); };
+  // The volume of the room the music comes from; added rooms get the same.
+  int level = -1;
+  if (roomByUuid(g_coord.uuid, main) && !clientFor(main.host).volume(level)) level = -1;
   if (!wanted(g_coord.uuid)) {
     // The current coordinator no longer takes part.
     const sonos::SonosGroup* current = groupOf(g_coord.uuid);
@@ -1208,7 +1251,11 @@ static bool applyGroup(const std::vector<String>& target, sonos::SonosError* err
         member = true;
         break;
       }
-      if (!member) {
+      if (member) {
+        if (!clientFor(heir.host).volume(level)) level = -1;
+      } else {
+        // Before it joins, so it never starts too loud.
+        if (level >= 0) clientFor(heir.host).setVolume(level);
         if (!clientFor(heir.host).join(old.coordinator, err)) return false;
         uint32_t start = millis();
         while (!member && millis() - start < 4000) {
@@ -1241,6 +1288,7 @@ static bool applyGroup(const std::vector<String>& target, sonos::SonosError* err
       if (g != nullptr && g->coordinator.uuid != heir.uuid && g->coordinator.uuid != old.coordinator.uuid &&
           !clientFor(heir.host).leave(err))
         return false;
+      if (!clientFor(heir.host).volume(level)) level = -1;
     }
     if (!waitForCoordinator(heir.uuid)) return false;
     g_coord.uuid = heir.uuid;
@@ -1253,6 +1301,14 @@ static bool applyGroup(const std::vector<String>& target, sonos::SonosError* err
     const sonos::SonosRoom& m = active.members[i];
     if (!wanted(m.uuid) && m.uuid != g_coord.uuid && !clientFor(m.host).leave(err)) return false;
   }
+  // With a new room in the group, all rooms start at the same volume.
+  bool added = false;
+  for (size_t i = 0; i < target.size(); i++) {
+    bool member = false;
+    for (size_t j = 0; j < active.members.size(); j++) member = member || active.members[j].uuid == target[i];
+    added = added || !member;
+  }
+  if (added && level >= 0) levelRooms(target, level);
   for (size_t i = 0; i < target.size(); i++) {
     bool member = false;
     for (size_t j = 0; j < active.members.size(); j++) member = member || active.members[j].uuid == target[i];
@@ -1346,7 +1402,7 @@ static void execute(const Cmd& c) {
       break;
     }
     case CmdType::GroupVolume:
-      ok = g_client.setGroupVolume(c.value, &err);
+      ok = setEveryVolume(c.value, &err);
       g_dueRoomVol = 0;
       break;
     case CmdType::GroupMute:
@@ -1489,6 +1545,15 @@ static void loadWifi() {
     g_password = prefs.getString("sleutel", "");
     prefs.end();
   }
+  wifi_config_t kept = {};
+  if (g_ssid.length() == 0 && WiFi.mode(WIFI_STA) && esp_wifi_get_config(WIFI_IF_STA, &kept) == ESP_OK) {
+    // The wifi part of the board keeps the last credentials itself as well.
+    char name[33] = {}, password[65] = {};
+    memcpy(name, kept.sta.ssid, 32);
+    memcpy(password, kept.sta.password, 64);
+    g_ssid = name;
+    g_password = password;
+  }
   Lock lock;
   g_state.wifiName = g_ssid;
 }
@@ -1588,7 +1653,69 @@ static bool wifiWork() {
   return job != WifiJob::None;
 }
 
+// ---- Recovering the wifi quietly ----
+
+static const uint32_t kTryMs = 15000;       // wait at most this long for a connection
+static const int kTriesToReset = 2;         // after so many failed attempts, restart the wifi part
+static const uint32_t kRebootMs = 240000;   // after this long, restart the whole board
+static std::atomic<int> g_lostReason{0};    // reason of the last time the wifi was lost
+
+static void startWifi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
+  beginWifi();
+}
+
+/// Turns the wifi part of the board off and on. That helps when it is stuck.
+static void resetWifi() {
+  WiFi.disconnect();
+  vTaskDelay(pdMS_TO_TICKS(100));
+  WiFi.mode(WIFI_OFF);
+  vTaskDelay(pdMS_TO_TICKS(500));
+  startWifi();
+}
+
+/// Does the router still answer? A refusal counts too: then the connection is alive.
+static bool routerAnswers() {
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s < 0) return false;
+  fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+  sockaddr_in to = {};
+  to.sin_family = AF_INET;
+  to.sin_port = htons(80);
+  to.sin_addr.s_addr = (uint32_t)WiFi.gatewayIP();
+  bool alive = connect(s, (sockaddr*)&to, sizeof(to)) == 0 || errno == ECONNREFUSED;
+  if (!alive && errno == EINPROGRESS) {
+    fd_set ready;
+    FD_ZERO(&ready);
+    FD_SET(s, &ready);
+    timeval wait = {2, 0};
+    int error = 0;
+    socklen_t size = sizeof(error);
+    alive = select(s + 1, nullptr, &ready, nullptr, &wait) > 0 && getsockopt(s, SOL_SOCKET, SO_ERROR, &error, &size) == 0 &&
+            (error == 0 || error == ECONNREFUSED || error == ECONNRESET);
+  }
+  close(s);
+  return alive;
+}
+
+static bool ourNetworkIsThere() {
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect();
+  vTaskDelay(pdMS_TO_TICKS(100));
+  int found = WiFi.scanNetworks();
+  bool there = found < 0;
+  for (int i = 0; i < found; i++) there = there || WiFi.SSID(i) == g_ssid;
+  WiFi.scanDelete();
+  WiFi.setAutoReconnect(true);
+  return there;
+}
+
 static void sonosTask(void*) {
+  uint32_t lostAt = millis();
+  bool wasOnline = false, wasReset = false;
+  int tries = 0, silent = 0;
   bool wifiShown = false;
   uint32_t lastTry = millis();
   while (true) {
@@ -1596,16 +1723,33 @@ static void sonosTask(void*) {
     if (WiFi.status() != WL_CONNECTED) {
       if (wifiShown) {
         wifiShown = false;
+        lostAt = lastTry = millis();
+        tries = 0;
         Lock lock;
         g_state.wifi = false;
         versions.link++;
         versions.now++;
       }
-      if (millis() - lastTry > 20000) {
+      if (g_ssid.length() > 0 && millis() - lastTry > kTryMs) {
+        tries++;
+        if (wasOnline && millis() - lostAt > kRebootMs) {
+          // Only when our network is there: a restart does not fix a router that is off.
+          lostAt = millis();
+          if (ourNetworkIsThere()) {
+            faults::note("Board restarted: wifi does not come back, reason " + String(g_lostReason.load()));
+            ESP.restart();
+          }
+        }
+        if (tries % kTriesToReset == 0) {
+          if (tries == kTriesToReset) faults::note("Wifi restarted, reason " + String(g_lostReason.load()));
+          resetWifi();
+        } else {
+          Serial.println("WiFi: reconnecting");
+          WiFi.disconnect();
+          vTaskDelay(pdMS_TO_TICKS(100));
+          beginWifi();
+        }
         lastTry = millis();
-        Serial.println("WiFi: reconnecting");
-        WiFi.disconnect();
-        beginWifi();
       }
       vTaskDelay(pdMS_TO_TICKS(200));
       continue;
@@ -1613,6 +1757,9 @@ static void sonosTask(void*) {
     lastTry = millis();
     if (!wifiShown) {
       wifiShown = true;
+      if (wasOnline) faults::note("Wifi back after " + String((millis() - lostAt) / 1000) + " s, reason " + String(g_lostReason.load()));
+      wasOnline = true;
+      tries = 0;
       Serial.println("WiFi-IP: " + WiFi.localIP().toString());
       configTzTime("UTC0", "pool.ntp.org", "time.google.com");
       g_dueClock = 0;
@@ -1632,7 +1779,20 @@ static void sonosTask(void*) {
       }
     }
     if (!connected) {
-      if (!connectSonos()) vTaskDelay(pdMS_TO_TICKS(3000));
+      if (connectSonos()) {
+        silent = 0;
+        wasReset = false;
+        continue;
+      }
+      // Connected according to the board, but does anyone really answer?
+      silent = routerAnswers() ? 0 : silent + 1;
+      if (silent >= 3 && !wasReset) {
+        wasReset = true;  // once per outage: otherwise it disturbs the rest
+        faults::note("Connected, but nothing answers");
+        resetWifi();
+        lastTry = millis();
+      }
+      vTaskDelay(pdMS_TO_TICKS(3000));
       continue;
     }
     if (g_failures >= 4) {
@@ -1667,11 +1827,12 @@ void setPage(Page page) {
 }
 
 void begin() {
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);  // power saving gives slow, irregular answers
-  WiFi.setAutoReconnect(true);
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
+    int reason = info.wifi_sta_disconnected.reason;
+    if (reason != WIFI_REASON_ASSOC_LEAVE) g_lostReason = reason;
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   loadWifi();
-  beginWifi();
+  startWifi();
   artBegin();
   nas::begin();
   lights::begin();

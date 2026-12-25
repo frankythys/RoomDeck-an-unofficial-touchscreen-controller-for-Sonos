@@ -19,6 +19,7 @@
 
 #include "display_init.h"
 #include "lang.h"
+#include "faults.h"
 #include "sonos_app.h"
 #include "touch_init.h"
 #include "ui.h"
@@ -114,6 +115,7 @@ void setup() {
     uiToast(tr("No GT911 touch controller found"));
   }
   bootStep(4);
+  faults::begin();
   app::begin();
   bootStep(5);
 }

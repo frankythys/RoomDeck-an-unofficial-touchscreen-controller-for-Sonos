@@ -158,7 +158,7 @@ If you choose another board later, the Arduino IDE can put these back to their d
 
    ![Memory use after compiling](images/ide-8-compiled.png)
 
-   The picture is from version 0.9. Version 0.10 is larger and uses about 69%.
+   The picture is from version 0.9. The current version is larger and uses about 69%.
 
 4. When you see `Hard resetting`, it is done. The board restarts and the screen lights up.
 
@@ -196,7 +196,7 @@ RoomDeck now looks for your speakers. That usually takes a few seconds, and up t
 | **6** | Play or pause |
 | **7** | Repeat: off, everything, one track |
 | **8** | Mute |
-| **9** | Volume of the whole group |
+| **9** | Volume: sets every room in the group to the same volume |
 
 Orange means *on*. With live radio there is nothing to skip, so those buttons turn gray.
 
@@ -216,6 +216,8 @@ Tick the rooms you want together and tap **Apply**. Nothing changes until you do
 - **Save** keeps the ticked rooms as a quick group, so next time it is one tap and Apply.
 - **Ungroup** puts every room on its own again.
 
+When you add a room, all rooms in the group start at the volume of the room the music comes from.
+
 Untick the room the music comes from and the music moves along to the other rooms.
 
 ### Music and queue
@@ -232,7 +234,7 @@ In the queue you tap a track to play it, move it with the arrows or remove it.
 
 ![Volume](images/12-volume.png)
 
-On the left the whole group, on the right every room. The speaker button mutes one room.
+The slider on the left sets every room in the group to the same volume. On the right you change one room at a time. The speaker button mutes one room.
 
 ### Alarms
 
@@ -331,6 +333,7 @@ On the Lights screen the categories are on the left. Only categories with a devi
 | **"The QR code has expired"** | Enter the code again and scan the new QR code |
 | A Smart Life device does not respond | Open **Choose lights**, **Smart Life**. At the bottom you see how many devices were found and the reason. With *wrong key*, link Smart Life again |
 | The iHost does not link | Open `http://ihost.local` and tap **Allow** within 5 minutes. The iHost needs a recent version of its software |
+| The wifi drops, or the board restarts by itself | RoomDeck reconnects by itself, usually within a minute. At the bottom of **Settings** you find **Last problems**. Copy those lines when you open an issue; they never contain passwords or names |
 | A button does not react where I press | Turn on **Show touch point** at the bottom of Settings to see what the board feels |
 
 Still stuck? Open an issue and mention the version number (top right in **Settings**) and what you see on the screen.

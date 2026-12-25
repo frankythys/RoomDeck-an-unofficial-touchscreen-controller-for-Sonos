@@ -253,6 +253,7 @@ static const Entry kDutch[] = {
     {"Keyboard", "Toetsenbord"},
     {"Show touch point (test)", "Toon aanraakpunt (test)"},
     {"Version %s", "Versie %s"},
+    {"Last problems:", "Laatste storingen:"},
     {"%s kB free", "%s kB vrij"},
     {"1 speaker online", "1 speaker online"},
     {"%s speakers online", "%s speakers online"},
