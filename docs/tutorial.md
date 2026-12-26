@@ -11,7 +11,8 @@ From an empty board to music and lights. Set aside about an hour; most of it is 
 7. [First start: wifi](#7-first-start-wifi)
 8. [Learn your way around](#8-learn-your-way-around)
 9. [Link your lights](#9-link-your-lights): Shelly, Smart Life and Sonoff iHost
-10. [When something goes wrong](#when-something-goes-wrong)
+10. [Updates over wifi](#10-updates-over-wifi) (optional)
+11. [When something goes wrong](#when-something-goes-wrong)
 
 ---
 
@@ -313,6 +314,62 @@ On the Lights screen the categories are on the left. Only categories with a devi
 
 ![Choosing a color](images/23-light-color.png)
 
+## 10. Updates over wifi
+
+Optional. Normally you update RoomDeck with the USB cable, as in step 6. If the board hangs on a wall, you can put a small updater next to RoomDeck. After that, new versions go over wifi.
+
+You need [Python 3](https://www.python.org/downloads/) on your computer.
+
+### Make the files
+
+1. Open `firmware/RoomDeck/RoomDeck.ino` in the Arduino IDE, with the settings of step 5. Choose **Sketch → Export Compiled Binary** and wait until it is done.
+2. Do the same with `firmware/Updater/Updater.ino`. Check the settings of step 5 there too.
+3. Open a command window in the folder `tools` and run `python make_update_files.py`. The files appear in the folder `update_files`.
+
+### Once with the USB cable
+
+The memory of the board gets a new layout, and that only works over USB. Your wifi, lights and settings stay on the board.
+
+On Windows, run this in the folder `tools`, with the port of your own board:
+
+```
+upload_usb.bat COM4
+```
+
+On a Mac or Linux, install esptool with `pip install esptool` and run this in the folder `update_files`:
+
+```
+esptool --chip esp32s3 --port YOUR_PORT write-flash 0x0 roomdeck_start.bin 0xe000 roomdeck_firmware.bin
+```
+
+Press **RESET** on the board afterwards.
+
+### Every next version
+
+1. Download the new version, export **RoomDeck** and **Updater** again and run `make_update_files.py`.
+2. On the screen, go to **Settings**, scroll down and tap **Update over wifi** twice.
+
+   ![Update over wifi in Settings](images/26-settings-update.png)
+
+3. The board restarts in the updater and shows a code.
+
+   ![The updater with a code](images/27-update.png)
+
+4. On Windows, start `tools/upload_wifi.bat` and type the code. If your computer cannot find the board, type the address on the screen.
+
+   On a Mac or Linux, run this in the folder `update_files`, with your own code:
+
+   ```
+   curl -H "Expect:" -H "X-Code: 482913" --data-binary @roomdeck_wifi.bin http://roomdeck.local/update
+   ```
+
+The board first receives and checks the whole file, and only then replaces the old version. If the power fails while it is saving, the board starts in the updater again and you can send the file once more. The same happens when a new version crashes within its first 15 seconds.
+
+- **Back to RoomDeck** leaves the updater without changing anything.
+- Do not switch the board off in the first 15 seconds after an update. If you do, it opens the updater; tap **Back to RoomDeck**.
+- The updater itself does not change over wifi, only over USB.
+- After a normal **Upload** from the Arduino IDE the updater is gone, and so is the line in **Settings**. Run `upload_usb.bat` again to bring it back.
+
 ---
 
 ## When something goes wrong
@@ -334,6 +391,8 @@ On the Lights screen the categories are on the left. Only categories with a devi
 | A Smart Life device does not respond | Open **Choose lights**, **Smart Life**. At the bottom you see how many devices were found and the reason. With *wrong key*, link Smart Life again |
 | The iHost does not link | Open `http://ihost.local` and tap **Allow** within 5 minutes. The iHost needs a recent version of its software |
 | The wifi drops, or the board restarts by itself | RoomDeck reconnects by itself, usually within a minute. At the bottom of **Settings** you find **Last problems**. Copy those lines when you open an issue; they never contain passwords or names |
+| **Update over wifi** is not in Settings | The updater is not on the board. Follow [step 10](#10-updates-over-wifi) |
+| The screen says **"RoomDeck did not start properly"** | Tap **Back to RoomDeck**. If the message comes back, send a version that worked, over wifi or USB |
 | A button does not react where I press | Turn on **Show touch point** at the bottom of Settings to see what the board feels |
 
 Still stuck? Open an issue and mention the version number (top right in **Settings**) and what you see on the screen.

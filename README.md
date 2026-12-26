@@ -8,7 +8,7 @@ Made by **Franky Thys** · [shapecode.be](https://shapecode.be)
 
 Sonos once sold its own remotes and then stopped. RoomDeck brings the idea back: a small screen on your wall, desk or nightstand that is always on. It controls your music, and since version 0.10 your lights too.
 
-> **Status: version 19, work in progress.** From now on RoomDeck has the same number as the Dutch version it is based on, so 19 comes after 0.10. RoomDeck runs on a real board at home, but an earlier version crashed there inside the wifi code. Version 19 reconnects by itself and remembers the reason, but the cause of that crash is not fixed yet. The new parts have been tested in a simulator. Found a problem? Please open an issue.
+> **Status: version 21, work in progress.** RoomDeck has the same number as the Dutch version it is based on, which runs on a real board at home. That is also where updates over wifi were tested; the English version of that part was compiled and tested in a simulator. An earlier version crashed on the board inside the wifi code. Since version 19 RoomDeck reconnects by itself and remembers the reason, but the cause of that crash is not fixed yet. Found a problem? Please open an issue.
 
 ## What it does
 
@@ -40,6 +40,7 @@ Sonos once sold its own remotes and then stopped. RoomDeck brings the idea back:
 - **Screensaver** with a clock and the current cover; the screen switches off when no music plays
 - English and Dutch, with a QWERTY, AZERTY or QWERTZ on-screen keyboard
 - Everything is set up on the screen itself, nothing in the code
+- **Optional: updates over wifi**, so the board can stay on the wall ([how it works](docs/tutorial.md#10-updates-over-wifi))
 
 RoomDeck talks directly to your speakers and devices over your own wifi. There is one exception: to link Smart Life you sign in once over the internet, with a QR code. That fetches the list of devices and their keys, which are stored on the board. After that Smart Life works locally too.
 
@@ -79,6 +80,7 @@ The artists, albums, covers and devices in the screenshots are made up.
 - `firmware/RoomDeck`: the Arduino sketch. The screen runs on core 1 and never waits for the network; all network traffic runs in tasks on core 0.
 - `lights.cpp` does Shelly and the list of devices, `ihost.cpp` the Sonoff iHost, and `smartlife.cpp` with the `tuya_*` files Smart Life.
 - Signing in to Smart Life uses the same route and the same public client ID as [Home Assistant](https://www.home-assistant.io/integrations/tuya/). It is not an agreement with Tuya, so Tuya could close that route. Linked devices are controlled locally and do not need it.
+- `firmware/Updater`: a second, small sketch that receives new firmware over wifi. It has its own part of the memory, so a failed update can always be tried again. `tools/make_update_files.py` combines both sketches and holds the memory layout.
 - `music-server`: a small Node.js server without dependencies.
 - **Another language?** Copy the Dutch table in [`lang.cpp`](firmware/RoomDeck/lang.cpp) and translate the right-hand column. Pull requests are welcome.
 
