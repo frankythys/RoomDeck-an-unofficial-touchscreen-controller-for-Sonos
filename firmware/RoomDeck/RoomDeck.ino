@@ -23,6 +23,7 @@
 #include "sonos_app.h"
 #include "touch_init.h"
 #include "ui.h"
+#include "update.h"
 
 // LVGL needs more stack while drawing than the default 8 kB.
 SET_LOOP_TASK_STACK_SIZE(20 * 1024);
@@ -96,6 +97,7 @@ void setup() {
     snprintf(where, sizeof(where), "Step %u: %s", (unsigned)g_bootStep, stepName(g_bootStep));
     snprintf(why, sizeof(why), "Reason %d, PSRAM %u kB", (int)reason, (unsigned)(ESP.getPsramSize() / 1024));
     g_bootCrashes = 0;
+    update::start(where);  // so another version can be sent over wifi
     showProblem("Startup failed", where, why);
   }
   if (!psramFound()) {
@@ -123,6 +125,11 @@ void setup() {
 void loop() {
   uint32_t wait = lv_timer_handler();
   delay(wait > 5 ? 5 : (wait == 0 ? 1 : wait));
+  static bool confirmed = false;
+  if (!confirmed && millis() > 15000) {
+    confirmed = true;
+    update::confirm();
+  }
   // A minute without a crash counts as a good start.
   if (!g_bootDone && millis() > 60000) {
     g_bootDone = true;
