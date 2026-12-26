@@ -18,6 +18,7 @@
 #include "nas.h"
 #include "faults.h"
 #include "sonos_icons.h"
+#include "update.h"
 
 LV_FONT_DECLARE(font_jost_64)
 LV_FONT_DECLARE(font_jost_22)
@@ -29,7 +30,9 @@ LV_FONT_DECLARE(font_mono_12)
 
 using app::Page;
 
-#define VERSION "19"
+#define VERSION "21"
+// The updater recognizes this program and its version by this mark.
+static const char kMark[] = "ROOMDECK-FIRMWARE:" VERSION;
 
 // Colors of the design.
 static constexpr uint32_t C_PRIMARY = 0xF97316;
@@ -171,6 +174,7 @@ static lv_obj_t *g_quCount, *g_quClear, *g_quClearText, *g_quList;
 static std::vector<lv_obj_t*> g_quArt;
 static std::vector<ArtWish> g_quWishes;
 static uint32_t g_clearArmed = 0;
+static uint32_t g_updateArmed = 0;
 // Groups
 struct RoomTile {
   String uuid;
@@ -188,7 +192,7 @@ static bool g_grEdited = false;                       // ticked but not applied 
 static lv_obj_t *g_grHint, *g_grSplit, *g_grSplitText, *g_grApply, *g_grApplyText, *g_grChips, *g_grList;
 static lv_obj_t *g_grSave, *g_grSaveText;
 // Settings
-static lv_obj_t *g_seBrightText, *g_seWifi, *g_seIp, *g_seServer, *g_seVersion, *g_seFaults, *g_seLanguage, *g_seKeyboard, *g_seOff, *g_seSpeakers, *g_seBass, *g_seBassText, *g_seTreble,
+static lv_obj_t *g_seBrightText, *g_seWifi, *g_seIp, *g_seServer, *g_seVersion, *g_seFaults, *g_seUpdate, *g_seLanguage, *g_seKeyboard, *g_seOff, *g_seSpeakers, *g_seBass, *g_seBassText, *g_seTreble,
     *g_seTrebleText, *g_seLoud;
 static int g_brightness = 75;
 static bool g_autoDim = true;
@@ -2447,6 +2451,17 @@ static void onLanguage(lv_event_t*) {
   ESP.restart();
 }
 
+/// Only at the second tap: the music screen is gone for a while.
+static void onUpdate(lv_event_t*) {
+  if (g_updateArmed == 0) {
+    g_updateArmed = millis() | 1;
+    setText(g_seUpdate, tr("Tap again"));
+    return;
+  }
+  update::start();
+  uiToast(tr("The updater does not start"));
+}
+
 static void buildSettings(lv_obj_t* screen) {
   lv_obj_t* p = addPage(screen, Page::Settings, tr("Settings"));
   lv_obj_t* list = scrollList(p, 12, 48, 348, 224);
@@ -2539,11 +2554,21 @@ static void buildSettings(lv_obj_t* screen) {
   toggle(c, 292, 11, 36, 20, [](lv_event_t* e) {
     g_showDot = lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED);
   });
-  g_seVersion = text(list, 0, 552, 340, &font_sans_12, C_MUTED);
+  int y = 552;
+  if (update::available()) {
+    c = card(list, 0, y, 340, 44);
+    tappable(c, C_HIGH, onUpdate);
+    text(c, 11, 14, 0, &font_sans_12, C_TEXT, tr("Update over wifi"));
+    g_seUpdate = text(c, 140, 14, 166, &font_sans_12, C_PRIMARY);
+    lv_obj_set_style_text_align(g_seUpdate, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(icon(c, &sonos_icon_arrow_down_18, C_MUTED), LV_ALIGN_RIGHT_MID, -10, 0);
+    y += 54;
+  }
+  g_seVersion = text(list, 0, y, 340, &font_sans_12, C_MUTED);
   lv_obj_set_style_text_align(g_seVersion, LV_TEXT_ALIGN_CENTER, 0);
   text(p, 270, 19, 82, &font_sans_12, C_MUTED, trf("Version %s", VERSION).c_str());
   lv_obj_set_style_text_align(lv_obj_get_child(p, -1), LV_TEXT_ALIGN_RIGHT, 0);
-  g_seFaults = text(list, 0, 572, 340, &font_sans_12, C_MUTED);
+  g_seFaults = text(list, 0, y + 20, 340, &font_sans_12, C_MUTED);
   lv_label_set_long_mode(g_seFaults, LV_LABEL_LONG_MODE_WRAP);
   lv_obj_set_height(g_seFaults, LV_SIZE_CONTENT);
 }
@@ -3302,6 +3327,10 @@ static void onTick(lv_timer_t*) {
     updateGroups();
   }
   if (g_clearArmed != 0 && now - g_clearArmed > 3000) disarmClear();
+  if (g_updateArmed != 0 && now - g_updateArmed > 3000) {
+    g_updateArmed = 0;
+    setText(g_seUpdate, "");
+  }
   if (g_toastUntil != 0 && (int32_t)(now - g_toastUntil) > 0) {
     g_toastUntil = 0;
     setHidden(g_toast, true);
@@ -3315,6 +3344,7 @@ static void onTick(lv_timer_t*) {
 }
 
 void uiInit() {
+  Serial.println(kMark);
   Preferences prefs;
   if (prefs.begin("scherm", false)) {
     g_brightness = constrain((int)prefs.getInt("licht", 75), 10, 100);
